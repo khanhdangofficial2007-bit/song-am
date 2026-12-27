@@ -208,6 +208,7 @@ async function inbox(uid, find = '', contacts = false) {
   pop.append(item('👤 Thêm bạn', () => people(uid)),
     item('🔍 Tìm chat', () => inbox(uid, (prompt('Nhập tên cần tìm:') || '').trim())),
     item('📇 Liên lạc', () => inbox(uid, '', true)),
+    item('🛟 Trung tâm hỗ trợ', () => support(() => inbox(uid), uid)),
     item('🎧 Phản hồi', async () => {
       const text = (prompt('Góp ý của bạn:') || '').trim().slice(0, 500);
       if (!text) return;
@@ -837,7 +838,7 @@ async function postCard(uid, x, id, p, follows) {
   const paint = () => like.textContent = (mine ? '❤️ ' : '🤍 ') + n;
   paint();
   if (p.id !== uid) acts.append(button('Say Hi', () => chat(uid, p.id, p.name)));
-  if (p.id === uid) acts.append(button('🗑 Xóa bài', () => { if (confirm('Xóa bài này?')) db.doc('posts/' + id).delete().then(() => card.remove()).catch(fail); }));
+  if (p.id === uid) acts.append(button('🗑 Xóa bài', () => { if (confirm('Xóa bài này?')) db.doc('posts/' + id).delete().then(() => { card.remove(); if (x.pic) db.doc('postPhotos/' + id).delete().catch(() => {}); }).catch(fail); }));
   acts.append(like, button('💬 Bình luận', () => {
     show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>Bình luận</h2></div><p id="pt"></p>${composer('Viết bình luận')}`);
     $('#pt').textContent = x.name + ': ' + x.text;
@@ -845,6 +846,7 @@ async function postCard(uid, x, id, p, follows) {
     board(uid, db.collection(`posts/${id}/comments`));
   }), button('↗ Sao chép', () => navigator.clipboard.writeText(x.text).then(() => alert('Đã sao chép.')).catch(fail)));
   card.append(head, el('small', '', [info(p), moodText(p)].filter(Boolean).join(' · ')), el('div', '', x.text), acts);
+  postExtras(uid, x, id, card, acts);
   return card;
 }
 async function loadPosts(uid) {
@@ -858,6 +860,43 @@ const cards = (uid, list, d) => Promise.all(list.map(q => {
   const x = q.data();
   return postCard(uid, x, q.id, d.users.get(x.from) || { id: x.from, name: x.name }, d.follows);
 }));
+function compose(uid, tag) {
+  const over = el('div', 'over'), box = el('div', 'box'), tx = el('textarea', ''), tags = el('div', 'row wrap'), tray = el('div', 'tray'), shot = el('img', 'photo'), file = el('input', '');
+  let img = '', st = '';
+  tx.rows = 4; tx.maxLength = 500; tx.placeholder = 'Bạn đang nghĩ gì?'; tx.value = tag ? tag + ' ' : '';
+  file.type = 'file'; file.accept = 'image/*'; file.hidden = shot.hidden = tray.hidden = true;
+  file.onchange = () => file.files[0] && shrink(file.files[0], d => { img = shot.src = d; shot.hidden = false; });
+  ['#cuốinăm', '#hỏimọingười', '#mớihọc', '#kiêntrì', '#tâmsự', '#kếtbạn'].forEach(t => tags.append(button(t, () => { if (!tx.value.includes(t)) tx.value = (tx.value.trim() + ' ' + t).trim().slice(0, 500); })));
+  const pick = button('🎀 Nhãn dán', () => { tray.hidden = !tray.hidden; }, 'soft');
+  Object.keys(STICKERS).forEach(k => { const b = el('button', 'plain'), i = el('img', ''); i.src = stickerSrc(k); i.alt = k; b.append(i); b.onclick = () => { st = k; tray.hidden = true; pick.textContent = 'Đã chọn nhãn dán ✓'; }; tray.append(b); });
+  const send = button('Đăng bài', async () => {
+    const text = tx.value.trim() || (img ? '📷 Ảnh' : st ? '🎀 Nhãn dán' : '');
+    if (!text) return;
+    send.disabled = true;
+    try {
+      const name = (await db.doc('users/' + uid).get()).data().name;
+      const ref = db.collection('posts').doc(), batch = db.batch();
+      batch.set(ref, { from: uid, name, text, at: now(), ...(st && { st }), ...(img && { pic: true }) });
+      if (img) batch.set(db.doc('postPhotos/' + ref.id), { from: uid, data: img, ok: false });
+      await batch.commit();
+      over.remove(); feed(uid, 'Mới nhất');
+    } catch (e) { send.disabled = false; fail(e); }
+  }, '');
+  const row = el('div', 'row');
+  row.append(button('🖼️ Ảnh', () => file.click(), 'soft'), pick);
+  box.append(el('h2', 'center', 'Tạo bài viết'), tx, shot, tags, row, tray, el('small', '', 'Ảnh được duyệt trước khi người khác nhìn thấy.'), file, send, button('Hủy', () => over.remove(), 'soft'));
+  over.append(box); document.body.append(over);
+}
+function postExtras(uid, x, id, card, acts) {
+  if (STICKERS[x.st]) { const i = el('img', 'sticker'); i.src = stickerSrc(x.st); i.alt = 'Nhãn dán'; card.insertBefore(i, acts); }
+  if (x.pic) db.doc('postPhotos/' + id).get().then(d => {
+    const p = d.data(); if (!p || !isPhoto(p.data)) return;
+    const i = el('img', 'photo'); i.src = p.data; i.alt = 'Ảnh bài viết'; card.insertBefore(i, acts);
+    if (!p.ok) card.insertBefore(el('small', '', 'Ảnh đang chờ duyệt, chỉ bạn nhìn thấy.'), acts);
+  }).catch(() => {});
+}
+const setTheme = t => { document.body.classList.remove('pink', 'mint'); if (t) document.body.classList.add(t); try { localStorage.setItem('theme', t); } catch (e) {} };
+try { setTheme(localStorage.getItem('theme') || ''); } catch (e) {}
 async function feed(uid, tab = 'Gợi ý', tag = '') {
   show(`<div class="row tabs"></div><div class="row tags"></div><div class="list">Đang tải…</div><button id="write" class="fab" aria-label="Viết bài">✍️</button>`);
   nav(uid, 'Bảng tin');
@@ -867,15 +906,7 @@ async function feed(uid, tab = 'Gợi ý', tag = '') {
     b.append(el('span', 'ico', i), el('small', '', t));
     $('.tags').append(b);
   });
-  $('#write').onclick = async () => {
-    const text = (prompt('Bạn đang nghĩ gì?', tag && tag + ' ') || '').trim().slice(0, 500);
-    if (!text) return;
-    try {
-      const name = (await db.doc('users/' + uid).get()).data().name;
-      await db.collection('posts').add({ from: uid, name, text, at: now() });
-      feed(uid, 'Mới nhất');
-    } catch (e) { fail(e); }
-  };
+  $('#write').onclick = () => compose(uid, tag);
   const box = $('.list');
   try {
     const d = await loadPosts(uid);
@@ -957,7 +988,7 @@ function deleteAccount(uid) {
     try {
       await user.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(user.email, pw.value));
       const posts = await db.collection('posts').where('from', '==', uid).get();
-      for (const d of posts.docs) await d.ref.delete();
+      for (const d of posts.docs) { if (d.data().pic) await db.doc('postPhotos/' + d.id).delete(); await d.ref.delete(); }
       await db.doc('photos/' + uid).delete();
       const batch = db.batch();
       batch.delete(db.doc('users/' + uid));
@@ -987,6 +1018,7 @@ function settings(uid) {
     item('Trung tâm an toàn', text('Trung tâm an toàn', 'Không chia sẻ địa chỉ, mật khẩu, mã OTP hay thông tin ngân hàng. Không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.')),
     item('Về chúng tôi', text('Về chúng tôi', 'Sóng Âm là ứng dụng trò chuyện và kết bạn.')),
     item('Danh sách chặn', () => blockList(uid)),
+    item('🎨 Đổi theme cute (tím, hồng, bạc hà)', () => setTheme({ '': 'pink', pink: 'mint', mint: '' }[document.body.classList.contains('pink') ? 'pink' : document.body.classList.contains('mint') ? 'mint' : ''])),
     item('Đăng xuất', () => auth.signOut()),
     item('Xóa tài khoản', () => deleteAccount(uid)));
   // Mục duyệt ảnh chỉ hiện với quản trị viên
@@ -996,8 +1028,9 @@ async function review(uid) {
   const box = page('Duyệt ảnh', () => settings(uid));
   try {
     const q = await db.collection('photos').where('ok', '==', false).limit(20).get();
-    if (q.empty) box.textContent = 'Không có ảnh chờ duyệt.';
-    for (const d of q.docs) {
+    const more = await db.collection('postPhotos').where('ok', '==', false).limit(20).get();
+    if (q.empty && more.empty) box.textContent = 'Không có ảnh chờ duyệt.';
+    for (const d of [...q.docs, ...more.docs]) {
       const card = el('div', 'item'), img = el('img', 'review'), acts = el('div', 'row');
       if (isPhoto(d.data().data)) img.src = d.data().data;
       const done = work => () => work().then(() => { photos.delete(d.id); card.remove(); }).catch(fail);
