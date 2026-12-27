@@ -1,0 +1,389 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+  match /queue/{id} {
+  allow read: if adult() && (resource == null || resource.data.partner == ''
+    || resource.data.partner == me() || id == me());
+  allow create, update: if adult() && id == me()
+    && request.resource.data.keys().hasOnly(['name','at','want','partner','partnerName'])
+    && request.resource.data.name == get(/databases/$(db)/documents/users/$(me())).data.name
+    && request.resource.data.want is map
+    && request.resource.data.partner == '';
+  allow update: if adult() && id != me()
+    && resource.data.partner == ''
+    && request.resource.data.partner == me()
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['partner','partnerName','room'])
+    && request.resource.data.partnerName == get(/databases/$(db)/documents/users/$(me())).data.name;
+  allow delete: if request.auth != null
+    && (id == me() || (resource != null && resource.data.partner == me()));
+}
+match /online/{id} {
+  allow read: if adult();
+  allow create, update: if adult() && id == me()
+    && request.resource.data.keys().hasOnly(['at'])
+    && request.resource.data.at == request.time;
+}
+  match /calls/{id} {
+  allow read: if adult() && (resource == null || resource.data.callee == ''
+    || resource.data.callee == me() || id == me());
+  allow create, update: if adult() && id == me()
+    && request.resource.data.keys().hasOnly(['name','offer','at','callee','calleeName','answer'])
+    && request.resource.data.name == get(/databases/$(db)/documents/users/$(me())).data.name
+    && request.resource.data.offer is string
+    && request.resource.data.offer.size() < 20000
+    && request.resource.data.callee == ''
+    && request.resource.data.answer == '';
+  allow update: if adult() && id != me()
+    && resource.data.callee == ''
+    && request.resource.data.callee == me()
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['callee','calleeName','answer'])
+    && request.resource.data.calleeName == get(/databases/$(db)/documents/users/$(me())).data.name
+    && request.resource.data.answer is string
+    && request.resource.data.answer.size() < 20000;
+  allow delete: if request.auth != null
+    && (id == me() || (resource != null && resource.data.callee == me()));
+}
+  match /admins/{id} {
+  allow get: if request.auth != null && request.auth.uid == id;
+  allow write: if false;
+}
+match /photos/{id} {
+  function isAdmin() {
+    return request.auth != null
+      && exists(/databases/$(db)/documents/admins/$(request.auth.uid));
+  }
+  allow get: if request.auth != null
+    && (resource == null || resource.data.ok == true
+        || request.auth.uid == id || isAdmin());
+  allow list: if isAdmin();
+  allow create, update: if request.auth != null && request.auth.uid == id
+    && request.resource.data.keys().hasOnly(['data', 'ok'])
+    && request.resource.data.ok == false
+    && request.resource.data.data is string
+    && request.resource.data.data.size() < 100000
+    && request.resource.data.data.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+');
+  allow update: if isAdmin()
+    && request.resource.data.data == resource.data.data
+    && request.resource.data.ok == true;
+  allow delete: if request.auth != null
+    && (request.auth.uid == id || isAdmin());
+}
+    function me() { return request.auth.uid; }
+    function adult() { return request.auth != null && exists(/databases/$(db)/documents/private/$(me())); }
+    function post() {
+      return adult()
+        && request.resource.data.keys().hasOnly(['from','name','text','at'])
+        && request.resource.data.from == me()
+        && request.resource.data.name == get(/databases/$(db)/documents/users/$(me())).data.name
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+        && request.resource.data.at == request.time;
+    }
+    match /private/{uid} {
+      allow read: if request.auth != null && me() == uid;
+      allow delete: if request.auth != null && me() == uid
+        && !existsAfter(/databases/$(db)/documents/users/$(uid));
+      allow create: if request.auth != null && me() == uid
+        && request.resource.data.dob <= request.time - duration.value(6575, 'd');
+    }
+    match /users/{uid} {
+      allow read: if adult() || (request.auth != null && me() == uid);
+      allow delete: if request.auth != null && me() == uid;
+      allow create: if request.auth != null && me() == uid
+        && existsAfter(/databases/$(db)/documents/private/$(uid))
+        && request.resource.data.keys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 16;
+      allow update: if adult() && me() == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['color','gender','age','city','bio','tags','name','mood'])
+        && request.resource.data.name is string
+&& request.resource.data.name.size() > 0
+&& request.resource.data.name.size() <= 16
+&& request.resource.data.get('mood','') in ['','vui','buon','yeudoi','chill','met','buc','tamsu']
+        && request.resource.data.get('bio','') is string && request.resource.data.get('bio','').size() <= 100
+        && request.resource.data.get('tags',[]) is list && request.resource.data.get('tags',[]).size() <= 8
+        && request.resource.data.get('tags',[]).join(',').size() <= 120
+        && request.resource.data.get('color','#dcd9ff') in ['#dcd9ff','#ffd9c2','#c9e8ff','#d9f2d0','#ffc9da']
+        && request.resource.data.get('gender','') in ['','Nam','Nữ','Khác']
+        && request.resource.data.get('city','') is string
+        && request.resource.data.get('city','').size() <= 30
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['age']) || realAge());
+      function realAge() {
+        let age = request.resource.data.age;
+        let dob = get(/databases/$(db)/documents/private/$(uid)).data.dob;
+        return age is int && age >= 18 && age <= 120
+          && dob <= request.time - duration.value(age * 365, 'd')
+          && dob > request.time - duration.value((age + 1) * 366, 'd');
+      }
+      match /blocks/{other} { allow read, write: if request.auth != null && me() == uid; }
+    }
+    match /chats/{cid}/messages/{id} {
+      function ids() { return cid.split('_'); }
+      function ok() { return ids().size() == 2 && ids()[0] < ids()[1] && me() in ids(); }
+      function peer() { return ids()[0] == me() ? ids()[1] : ids()[0]; }
+      allow read: if adult() && ok();
+      allow create: if adult() && ok()
+        && request.resource.data.from == me()
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+        && request.resource.data.keys().hasOnly(['from','text','at','img','st'])
+        && (!('img' in request.resource.data) || (
+          exists(/databases/$(db)/documents/likes/$(cid)/by/$(me()))
+          && exists(/databases/$(db)/documents/likes/$(cid)/by/$(peer()))
+          && request.resource.data.img is string
+          && request.resource.data.img.size() < 200000
+          && request.resource.data.img.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')))
+        && !exists(/databases/$(db)/documents/users/$(peer())/blocks/$(me()));
+    }
+    match /likes/{cid}/by/{uid} {
+      allow read: if adult() && me() in cid.split('_');
+      allow create: if adult() && me() == uid && me() in cid.split('_');
+    }
+    match /rooms/{room}/messages/{id} {
+      allow read: if adult();
+      allow create: if (room in ['chill','music','talk'] || exists(/databases/$(db)/documents/rooms/$(room))) && post();
+    }
+    match /rooms/{room} {
+      allow read: if adult();
+      allow create: if adult() && me() == room
+        && request.resource.data.keys().hasOnly(['name','tag','at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+        && request.resource.data.tag in ['Kết bạn','Cảm xúc','Âm nhạc','Giải trí'];
+    }
+    match /posts/{id} {
+      allow read: if adult();
+      allow create: if adult()
+        && request.resource.data.keys().hasOnly(['from','name','text','at','st','pic'])
+        && request.resource.data.from == me()
+        && request.resource.data.name == get(/databases/$(db)/documents/users/$(me())).data.name
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+        && request.resource.data.at == request.time;
+      allow delete: if request.auth != null
+        && (resource == null || resource.data.from == me() || exists(/databases/$(db)/documents/admins/$(me())));
+    }
+    match /posts/{id}/comments/{c} {
+      allow read: if adult();
+      allow create: if post();
+    }
+    match /posts/{id}/hearts/{uid} {
+      allow read: if adult();
+      allow create, delete: if adult() && me() == uid;
+    }
+    match /users/{uid}/follows/{other} {
+      allow read, write: if request.auth != null && me() == uid;
+    }
+    match /users/{uid}/fans/{other} {
+      allow read: if adult();
+      allow create, delete: if adult() && me() == other;
+    }
+    match /users/{uid}/visits/{other} {
+      allow read: if adult() && me() == uid;
+      allow create, update: if adult() && me() == other;
+    }
+    // Chat an danh 3 phut
+    match /anon/{room} {
+      allow read: if adult() && me() in resource.data.users;
+      allow create: if adult()
+        && request.resource.data.keys().hasOnly(['users','at'])
+        && request.resource.data.users.size() == 2
+        && request.resource.data.users[0] == me()
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(db)/documents/queue/$(request.resource.data.users[1])).data.partner == me()
+        && getAfter(/databases/$(db)/documents/queue/$(request.resource.data.users[1])).data.room == room;
+    }
+    match /anon/{room}/messages/{id} {
+      function info() { return get(/databases/$(db)/documents/anon/$(room)).data; }
+      function peer() { return info().users[0] == me() ? info().users[1] : info().users[0]; }
+      allow read: if adult() && me() in info().users;
+      allow create: if adult() && me() in info().users
+        && request.time < info().at + duration.value(185, 's')
+        && request.resource.data.keys().hasOnly(['from','text','at'])
+        && request.resource.data.from == me()
+        && request.resource.data.at == request.time
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 500
+        && !exists(/databases/$(db)/documents/users/$(peer())/blocks/$(me()));
+    }
+    match /anon/{room}/likes/{uid} {
+      allow read: if adult() && me() in get(/databases/$(db)/documents/anon/$(room)).data.users;
+      allow create, update: if adult() && me() == uid
+        && me() in get(/databases/$(db)/documents/anon/$(room)).data.users;
+    }
+    // VIP: chi quan tri vien cap trong Firebase Console
+    match /vip/{uid} {
+      allow get: if request.auth != null && me() == uid;
+      allow write: if false;
+    }
+    // Nhung trang toi da xem
+    match /users/{uid}/visited/{other} {
+      allow read, write: if adult() && me() == uid;
+    }
+    // ===== Kim cuong va qua =====
+    function giftPrice(g) { return {'hoa': 10, 'gau': 99, 'nhan': 199, 'vuongmien': 999, 'tenlua': 1999}[g]; }
+    function framePrice(f) { return {'gold': 200, 'rose': 300, 'ocean': 500, 'galaxy': 1000}[f]; }
+    function userName(uid) { return get(/databases/$(db)/documents/users/$(uid)).data.name; }
+    match /wallet/{uid} {
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      function next() { return request.resource.data; }
+      // Xem quang cao: +10, toi da 5 lan moi ngay (gio UTC)
+      function adReward() {
+        return changed().hasOnly(['bal','ads','at'])
+          && next().bal == resource.data.bal + 10
+          && next().at == request.time
+          && request.time > resource.data.at + duration.value(10, 's')
+          && next().ads == (resource.data.at.date() == request.time.date() ? resource.data.ads + 1 : 1)
+          && next().ads <= 5;
+      }
+      function added() { return next().items[next().items.size() - 1]; }
+      function buy() {
+        return changed().hasOnly(['bal','items'])
+          && next().items.size() == resource.data.items.size() + 1
+          && next().items == resource.data.items.concat([added()])
+          && !(added() in resource.data.items)
+          && next().bal == resource.data.bal - framePrice(added())
+          && next().bal >= 0;
+      }
+      function equip() {
+        return changed().hasOnly(['frame'])
+          && (next().frame == '' || next().frame in resource.data.items);
+      }
+      function gift() { return getAfter(/databases/$(db)/documents/gifts/$(next().lastGift)).data; }
+      function give() {
+        return changed().hasOnly(['bal','spent','lastGift'])
+          && !exists(/databases/$(db)/documents/gifts/$(next().lastGift))
+          && gift().from == uid
+          && next().bal == resource.data.bal - gift().price
+          && next().spent == resource.data.spent + gift().price
+          && next().bal >= 0;
+      }
+      allow get: if request.auth != null && me() == uid;
+      allow create: if adult() && me() == uid
+        && request.resource.data.keys().hasOnly(['bal','spent','ads','at','items','frame','lastGift'])
+        && request.resource.data.bal == 0 && request.resource.data.spent == 0
+        && request.resource.data.ads == 0 && request.resource.data.at == request.time
+        && request.resource.data.items == [] && request.resource.data.frame == ''
+        && request.resource.data.lastGift == '';
+      allow update: if adult() && me() == uid && (adReward() || buy() || equip() || give());
+    }
+    match /gifts/{id} {
+      allow read: if adult();
+      allow create: if adult()
+        && request.resource.data.keys().hasOnly(['from','name','to','toName','gift','price','room','at'])
+        && request.resource.data.from == me()
+        && request.resource.data.to != me()
+        && request.resource.data.name == userName(me())
+        && request.resource.data.toName == userName(request.resource.data.to)
+        && request.resource.data.price == giftPrice(request.resource.data.gift)
+        && request.resource.data.room is string
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(db)/documents/wallet/$(me())).data.lastGift == id
+        && getAfter(/databases/$(db)/documents/wallet/$(me())).data.bal
+           == get(/databases/$(db)/documents/wallet/$(me())).data.bal - request.resource.data.price;
+    }
+    // ===== Phong co mic =====
+    match /rooms/{room}/seats/{seat} {
+      function okSeat() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['uid','name','frame','muted','at'])
+          && d.uid == me() && d.name == userName(me())
+          && d.muted is bool && d.at == request.time
+          && (d.frame == '' || d.frame in get(/databases/$(db)/documents/wallet/$(me())).data.items);
+      }
+      allow read: if adult();
+      allow create: if adult() && seat in ['0','1','2','3','4','5','6','7','8','9'] && okSeat();
+      allow update: if adult() && okSeat()
+        && (resource.data.uid == me() || resource.data.at < request.time - duration.value(90, 's'));
+      allow delete: if adult() && (resource == null || resource.data.uid == me() || room == me());
+    }
+    match /rooms/{room}/peers/{uid} {
+      allow read: if adult();
+      allow create, update: if adult() && me() == uid;
+      allow delete: if request.auth != null && me() == uid;
+    }
+    match /rooms/{room}/signals/{sid} {
+      allow read: if adult() && (resource == null || resource.data.from == me() || resource.data.to == me());
+      allow create: if adult() && request.resource.data.from == me()
+        && sid == me() + '_' + request.resource.data.to
+        && request.resource.data.offer.size() < 20000;
+      allow update: if adult() && (
+        (resource.data.from == me() && request.resource.data.from == me() && request.resource.data.to == resource.data.to)
+        || (resource.data.to == me()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer'])
+            && request.resource.data.answer.size() < 20000));
+      allow delete: if adult() && (resource == null || resource.data.from == me() || resource.data.to == me());
+    }
+    // ===== Su kien va gia toc =====
+    match /events/{id} {
+      allow read: if adult();
+      allow create: if adult()
+        && request.resource.data.keys().hasOnly(['by','name','title','desc','when','at'])
+        && request.resource.data.by == me() && request.resource.data.name == userName(me())
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 40
+        && request.resource.data.desc is string && request.resource.data.desc.size() <= 100
+        && request.resource.data.when is timestamp && request.resource.data.when > request.time
+        && request.resource.data.at == request.time;
+      allow delete: if adult() && resource.data.by == me();
+    }
+    match /events/{id}/members/{uid} {
+      allow read: if adult();
+      allow create, delete: if adult() && me() == uid;
+    }
+    match /clans/{id} {
+      allow read: if adult();
+      allow create: if adult() && me() == id
+        && request.resource.data.keys().hasOnly(['name','motto','at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 20
+        && request.resource.data.motto is string && request.resource.data.motto.size() <= 80
+        && request.resource.data.at == request.time;
+    }
+    match /clanOf/{uid} {
+      allow read: if adult();
+      allow create, update: if adult() && me() == uid
+        && request.resource.data.keys().hasOnly(['clan'])
+        && existsAfter(/databases/$(db)/documents/clans/$(request.resource.data.clan));
+      allow delete: if adult() && me() == uid;
+    }
+    match /postPhotos/{id} {
+      function isAdmin() { return request.auth != null && exists(/databases/$(db)/documents/admins/$(me())); }
+      allow get: if request.auth != null
+        && (resource == null || resource.data.ok == true || resource.data.from == me() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if adult()
+        && request.resource.data.keys().hasOnly(['from','data','ok'])
+        && request.resource.data.from == me() && request.resource.data.ok == false
+        && request.resource.data.data is string && request.resource.data.data.size() < 200000
+        && request.resource.data.data.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')
+        && getAfter(/databases/$(db)/documents/posts/$(id)).data.from == me();
+      allow update: if isAdmin() && request.resource.data.data == resource.data.data
+        && request.resource.data.from == resource.data.from && request.resource.data.ok == true;
+      allow delete: if request.auth != null
+        && (resource == null || resource.data.from == me() || isAdmin());
+    }
+    match /reports/{id} {
+      allow create: if adult() && request.resource.data.by == me()
+        && request.resource.data.get('img','').size() < 200000;
+      allow read, delete: if request.auth != null && exists(/databases/$(db)/documents/admins/$(me()));
+    }
+    match /friendCalls/{id} {
+      function pair() { return me() < id ? me() + '_' + id : id + '_' + me(); }
+      allow get: if request.auth != null && (me() == id || resource == null || resource.data.from == me());
+      allow create, update: if adult() && me() != id
+        && (resource == null || resource.data.from == me() || resource.data.at < request.time - duration.value(60, 's'))
+        && request.resource.data.keys().hasOnly(['from','name','offer','answer','at'])
+        && request.resource.data.from == me() && request.resource.data.name == userName(me())
+        && request.resource.data.answer == '' && request.resource.data.at == request.time
+        && request.resource.data.offer is string && request.resource.data.offer.size() < 20000
+        && exists(/databases/$(db)/documents/likes/$(pair())/by/$(me()))
+        && exists(/databases/$(db)/documents/likes/$(pair())/by/$(id))
+        && !exists(/databases/$(db)/documents/users/$(id)/blocks/$(me()));
+      allow update: if adult() && me() == id
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer'])
+        && request.resource.data.answer is string && request.resource.data.answer.size() < 20000;
+      allow delete: if request.auth != null && (me() == id || resource == null || resource.data.from == me());
+    }
+  }
+}

@@ -342,7 +342,7 @@ async function report(uid, x) {
   const reason = prompt('Lý do báo cáo và chặn (ví dụ: dưới 18 tuổi, quấy rối):');
   if (!reason) return;
   try {
-    await db.collection('reports').add({ by: uid, about: x.from, text: x.text, reason });
+    await db.collection('reports').add({ by: uid, about: x.from, text: x.text || '', reason: reason.slice(0, 300), ...(x.img && { img: x.img }), ...(x.post && { post: x.post }) });
     await db.doc(`users/${uid}/blocks/${x.from}`).set({ on: true });
     alert('Đã báo cáo và chặn.');
   } catch (e) { fail(e); }
@@ -828,7 +828,7 @@ async function postCard(uid, x, id, p, follows) {
   who.append(avatar(p), el('b', '', p.name));
   who.onclick = () => userPage(uid, p.id);
   head.append(who);
-  if (p.id !== uid) head.append(followButton(uid, p.id, follows.has(p.id)), button('Báo cáo', () => report(uid, x)));
+  if (p.id !== uid) head.append(followButton(uid, p.id, follows.has(p.id)), button('Báo cáo', () => report(uid, { ...x, post: id })));
   const hearts = db.collection(`posts/${id}/hearts`);
   const h = await hearts.get();
   let mine = h.docs.some(d => d.id === uid), n = h.size;
@@ -1022,7 +1022,7 @@ function settings(uid) {
     item('Đăng xuất', () => auth.signOut()),
     item('Xóa tài khoản', () => deleteAccount(uid)));
   // Mục duyệt ảnh chỉ hiện với quản trị viên
-  db.doc('admins/' + uid).get().then(d => { if (d.exists && box.isConnected) box.prepend(item('🛡️ Duyệt ảnh', () => review(uid))); }).catch(() => {});
+  db.doc('admins/' + uid).get().then(d => { if (d.exists && box.isConnected) box.prepend(item('🛡️ Duyệt ảnh', () => review(uid)), item('🚩 Báo cáo', () => reportList(uid))); }).catch(() => {});
 }
 async function review(uid) {
   const box = page('Duyệt ảnh', () => settings(uid));
@@ -1680,6 +1680,7 @@ function bubble(uid, x) {
   if (STICKERS[x.st]) { m.className += ' stk'; pic(stickerSrc(x.st), 'sticker'); }
   else if (x.img && isPhoto(x.img)) { m.className += ' pic'; const i = pic(x.img, mine ? 'photo' : 'photo veil'); i.onclick = () => i.classList.toggle('veil'); }
   else m.textContent = x.text;
+  if (!mine && (x.img || x.st)) { const r = el('button', 'soft small', 'Báo cáo'); r.onclick = () => report(uid, x); m.append(r); }
   return m;
 }
 function shrink(file, done) {
@@ -1696,7 +1697,7 @@ function shrink(file, done) {
   i.src = url;
 }
 function chat(uid, other, name) {
-  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="ring" class="soft" aria-label="Gọi thoại">📞</button><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
   <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="wave" class="soft" aria-label="Vẫy tay">👋</button><button id="send">Gửi</button></div>`);
   $('#wave').onclick = () => { $('#tx').value = '👋'; $('#send').click(); };
   openWith = other; unread.delete(other);
@@ -1733,6 +1734,10 @@ function chat(uid, other, name) {
   tools.append(button('🖼️ Ảnh', () => file.click()), button('🎀 Nhãn dán', () => { tray.hidden = !tray.hidden; }), file);
   log.after(tools, tray);
   $('#back').onclick = () => inbox(uid);
+  $('#ring').onclick = async () => {
+    if ((await likes.get()).size < 2) return alert('Hai người cần cùng bấm Thích mới gọi được.');
+    voiceCall(uid, other, name);
+  };
   $('#bad').onclick = async () => {
     if (!confirm('Báo cáo và chặn người này?')) return;
     try {
@@ -1742,7 +1747,112 @@ function chat(uid, other, name) {
     } catch (e) { fail(e); }
   };
 }
+// ===== Gọi thoại cho bạn bè =====
+let inCall = false, offRing = null;
+function callScreen(title) {
+  const over = el('div', 'over'), box = el('div', 'box'), status = el('p', 'center', ''), audio = el('audio', '');
+  audio.autoplay = true;
+  box.append(el('h2', 'center', title), status, audio); over.append(box); document.body.append(over);
+  return { over, box, status, audio };
+}
+async function session(ui, ref, mine) {
+  const s = { done: false }, pc = new RTCPeerConnection(ICE);
+  let stream, off, timer;
+  s.pc = pc;
+  s.end = (remove = true) => {
+    if (s.done) return;
+    s.done = true; inCall = false; clearTimeout(timer); off && off();
+    stream?.getTracks().forEach(t => t.stop()); pc.close(); ui.over.remove();
+    if (remove) ref.delete().catch(() => {});
+  };
+  ui.box.append(button('📵 Kết thúc', () => s.end(), 'soft'));
+  stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  if (s.done) { stream.getTracks().forEach(t => t.stop()); return s; }
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => { ui.audio.srcObject = e.streams[0]; ui.audio.play().catch(() => {}); };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') { clearTimeout(timer); ui.status.textContent = 'Đang nói chuyện'; }
+    if (pc.connectionState === 'failed') { s.end(); alert('Không kết nối được. Thử đổi mạng Wi-Fi.'); }
+  };
+  s.watch = fn => { off = ref.onSnapshot(d => d.exists ? fn(d.data()) : s.end(false), () => s.end(false)); };
+  s.timeout = () => { timer = setTimeout(() => s.end(), 40000); };
+  return s;
+}
+async function voiceCall(uid, other, name) {
+  if (inCall) return;
+  inCall = true;
+  const ui = callScreen(name), ref = db.doc('friendCalls/' + other);
+  ui.status.textContent = 'Đang gọi…';
+  let s;
+  try {
+    const me_ = (await db.doc('users/' + uid).get()).data();
+    s = await session(ui, { delete: () => ref.delete(), onSnapshot: (a, b) => ref.onSnapshot(a, b) });
+    if (s.done) return;
+    await s.pc.setLocalDescription(await s.pc.createOffer());
+    await gathered(s.pc);
+    if (s.done) return;
+    await ref.set({ from: uid, name: me_.name, offer: s.pc.localDescription.sdp, answer: '', at: now() });
+    if (s.done) return ref.delete();
+    s.timeout();
+    s.watch(d => {
+      if (d.from !== uid) return s.end(false);
+      if (d.answer && !s.pc.remoteDescription) s.pc.setRemoteDescription({ type: 'answer', sdp: d.answer }).catch(fail);
+    });
+  } catch (e) { s?.end(false); inCall = false; ui.over.remove(); e.code === 'permission-denied' ? alert('Không gọi được: người kia đang bận hoặc chưa phải bạn bè.') : fail(e); }
+}
+function incoming(uid, c) {
+  inCall = true;
+  const ui = callScreen(c.name), ref = db.doc('friendCalls/' + uid);
+  ui.status.textContent = 'đang gọi cho bạn…';
+  let handled = false;
+  const off = ref.onSnapshot(d => { if (!handled && !d.exists) close(); });
+  const close = () => { handled = true; off(); inCall = false; ui.over.remove(); };
+  const yes = button('📞 Nghe', async () => {
+    handled = true; off(); yes.remove(); no.remove();
+    ui.status.textContent = 'Đang kết nối…';
+    let s;
+    try {
+      s = await session(ui, ref);
+      if (s.done) return;
+      s.timeout();
+      await s.pc.setRemoteDescription({ type: 'offer', sdp: c.offer });
+      await s.pc.setLocalDescription(await s.pc.createAnswer());
+      await gathered(s.pc);
+      if (s.done) return;
+      await ref.update({ answer: s.pc.localDescription.sdp });
+      s.watch(() => {});
+    } catch (e) { s?.end(); inCall = false; ui.over.remove(); ref.delete().catch(() => {}); fail(e); }
+  }, '');
+  const no = button('Từ chối', () => { close(); ref.delete().catch(() => {}); }, 'soft');
+  ui.box.append(yes, no);
+}
+function watchCalls(uid) {
+  offRing = db.doc('friendCalls/' + uid).onSnapshot(d => {
+    const c = d.data();
+    if (c && !c.answer && !inCall && c.at && Math.abs(Date.now() - c.at.toMillis()) < 120000) incoming(uid, c);
+  }, () => {});
+}
+// ===== Xử lý báo cáo (quản trị viên) =====
+async function reportList(uid) {
+  const box = page('Báo cáo', () => settings(uid));
+  try {
+    const q = await db.collection('reports').limit(30).get();
+    if (q.empty) box.textContent = 'Không có báo cáo.';
+    q.docs.forEach(d => {
+      const r = d.data(), card = el('div', 'item');
+      card.append(el('b', '', r.reason || r.about), el('div', '', r.text || ''), el('small', '', 'Người bị báo cáo: ' + r.about));
+      if (r.img && isPhoto(r.img)) { const i = el('img', 'review'); i.src = r.img; card.append(i); }
+      if (r.post) card.append(button('🗑 Xóa bài này', async () => {
+        try { await db.doc('postPhotos/' + r.post).delete(); await db.doc('posts/' + r.post).delete(); await d.ref.delete(); card.remove(); } catch (e) { fail(e); }
+      }, 'soft'));
+      card.append(button('✓ Đã xử lý', () => d.ref.delete().then(() => card.remove()).catch(fail), 'soft'));
+      box.append(card);
+    });
+  } catch (e) { fail(e); }
+}
 auth.onAuthStateChanged(async u => {
+  if (offRing) { offRing(); offRing = null; }
+  if (u) watchCalls(u.uid);
   photos.clear();
   if (!u) { clearInterval(beat); beatFor = ''; stopWatch(); return login(); }
   try { (await db.doc('users/' + u.uid).get()).exists ? match(u.uid) : profile(u.uid); } catch (e) { fail(e); }
