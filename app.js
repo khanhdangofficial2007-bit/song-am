@@ -3,7 +3,7 @@ const auth = firebase.auth(), db = firebase.firestore();
 const app = document.getElementById('app'), $ = s => app.querySelector(s);
 let stop = () => {};
 let openWith = ''; // người đang mở khung chat
-const show = h => { stop(); stop = () => {}; openWith = ''; app.innerHTML = h; };
+const show = h => { stop(); stop = () => {}; openWith = ''; removeBanner(); app.innerHTML = h; };
 const fail = e => alert(e.message);
 const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
 
@@ -16,6 +16,95 @@ function nav(uid, active) {
     b.onclick = () => go(uid); n.append(b);
   });
   app.append(n);
+}
+// ===== VIP và quảng cáo =====
+// Mã THỬ NGHIỆM của Google. Khi phát hành, thay bằng mã AdMob của bạn và đặt AD_TEST = false
+const AD_TEST = true;
+const AD_BANNER = 'ca-app-pub-3940256099942544/6300978111';
+const AD_REWARD = 'ca-app-pub-3940256099942544/5224354917';
+const FREE_MATCHES = 10, AD_BONUS = 3, ADS_PER_DAY = 5;
+const AdMob = window.Capacitor?.Plugins?.AdMob; // chỉ có trong APK
+const adReady = AdMob ? AdMob.initialize().catch(() => {}) : null;
+let vip = false, vipUntil = null, bannerOn = false;
+async function loadVip(uid) {
+  try {
+    const d = await db.doc('vip/' + uid).get();
+    vipUntil = d.exists ? d.data().until.toDate() : null;
+  } catch (e) { vipUntil = null; }
+  vip = !!vipUntil && vipUntil > new Date();
+  if (!vip) prefs.g = ''; // lọc giới tính là quyền lợi VIP
+  return vip;
+}
+function removeBanner() {
+  if (!bannerOn) return;
+  bannerOn = false;
+  AdMob.removeBanner().catch(() => {});
+}
+async function showBanner(uid, list) {
+  if (!AdMob || await loadVip(uid) || !list.isConnected) return;
+  try {
+    await adReady;
+    if (!list.isConnected) return;
+    bannerOn = true;
+    list.style.marginBottom = '60px';
+    await AdMob.showBanner({ adId: AD_BANNER, adSize: 'BANNER', position: 'BOTTOM_CENTER', margin: $('nav')?.offsetHeight || 0, isTesting: AD_TEST });
+    if (!list.isConnected) { bannerOn = true; removeBanner(); }
+  } catch (e) {}
+}
+// Lượt ghép trong ngày (lưu trên máy)
+function quota(uid) {
+  const day = new Date().toDateString();
+  let q;
+  try { q = JSON.parse(localStorage.getItem('quota_' + uid)); } catch (e) {}
+  return q && q.day === day ? q : { day, used: 0, ads: 0 };
+}
+const saveQuota = (uid, q) => { try { localStorage.setItem('quota_' + uid, JSON.stringify(q)); } catch (e) {} };
+const matchesLeft = uid => { const q = quota(uid); return Math.max(0, FREE_MATCHES + q.ads * AD_BONUS - q.used); };
+// Trả về true nếu người dùng xem hết quảng cáo
+async function watchAd() {
+  await adReady;
+  const handles = [];
+  let earned = false;
+  try {
+    let done;
+    const closed = new Promise(ok => done = ok);
+    handles.push(await AdMob.addListener('onRewardedVideoAdReward', () => earned = true));
+    handles.push(await AdMob.addListener('onRewardedVideoAdDismissed', () => setTimeout(done, 300)));
+    handles.push(await AdMob.addListener('onRewardedVideoAdFailedToShow', () => done()));
+    await AdMob.prepareRewardVideoAd({ adId: AD_REWARD, isTesting: AD_TEST });
+    AdMob.showRewardVideoAd().then(() => earned = true).catch(() => done());
+    await closed;
+  } catch (e) { alert('Chưa tải được quảng cáo. Hãy thử lại sau.'); }
+  handles.forEach(h => h.remove());
+  return earned;
+}
+function outOfMatches(uid) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">Hết lượt ghép</h2></div>
+  <div class="call"><div class="ring">💞</div><p>Bạn đã dùng hết lượt ghép hôm nay.</p><button id="ad">🎬 Xem quảng cáo, thêm ${AD_BONUS} lượt</button><button id="govip" class="soft">👑 Xem quyền lợi VIP</button></div>`);
+  $('#back').onclick = () => match(uid);
+  $('#govip').onclick = () => vipPage(uid, () => match(uid));
+  const ad = $('#ad');
+  if (!AdMob || quota(uid).ads >= ADS_PER_DAY) ad.remove();
+  ad.onclick = async () => {
+    ad.disabled = true;
+    const ok = await watchAd();
+    if (ok) { const q = quota(uid); q.ads++; saveQuota(uid, q); }
+    if (!ad.isConnected) return;
+    ad.disabled = false;
+    if (ok) matching(uid);
+  };
+}
+async function vipPage(uid, back) {
+  const box = page('👑 VIP', back);
+  box.textContent = 'Đang tải…';
+  await loadVip(uid);
+  if (!box.isConnected) return;
+  box.replaceChildren(
+    el('div', 'banner', vip ? 'Bạn đang là VIP đến ' + vipUntil.toLocaleDateString('vi') : 'Sóng Âm VIP'),
+    el('p', 'doc', '✅ Ghép không giới hạn'), el('p', 'doc', '✅ Lọc theo giới tính'), el('p', 'doc', '✅ Không quảng cáo'),
+    el('p', '', vip ? '' : `Miễn phí: ${FREE_MATCHES} lượt ghép mỗi ngày, hôm nay còn ${matchesLeft(uid)}. Gói VIP sắp mở bán.`),
+    el('small', '', 'Mã tài khoản: ' + uid),
+    button('Sao chép mã', () => navigator.clipboard.writeText(uid).then(() => alert('Đã sao chép.')).catch(fail)));
 }
 async function others(uid) {
   const [u, b] = await Promise.all([db.collection('users').limit(50).get(), db.collection(`users/${uid}/blocks`).get()]);
@@ -35,6 +124,7 @@ async function inbox(uid, find = '', contacts = false) {
   <div class="pop" hidden></div><div class="row strip"></div><div class="list">Đang tải…</div>`);
   nav(uid, 'Chat');
   const pop = $('.pop'), box = $('.list'), strip = $('.strip');
+  showBanner(uid, box);
   $('#menu').onclick = () => pop.hidden = !pop.hidden;
   pop.append(item('👤 Thêm bạn', () => people(uid)),
     item('🔍 Tìm chat', () => inbox(uid, (prompt('Nhập tên cần tìm:') || '').trim())),
@@ -397,6 +487,7 @@ function settings(uid) {
       try { localStorage.setItem('dark', document.body.classList.contains('dark') ? '0' : '1'); } catch (e) {}
       applyMode();
     }),
+    item('👑 VIP', () => vipPage(uid, () => settings(uid))),
     item('Chỉnh sửa hồ sơ', () => editProfile(uid)),
     item('Thay đổi ảnh hoặc màu đại diện', () => editProfile(uid)),
     item('Trung tâm hỗ trợ', () => support(() => settings(uid), uid)),
@@ -553,7 +644,7 @@ function fits(p, w, owner) {
 function preferences(done = () => {}) {
   const { over, box } = overlay(), w = { ...prefs }, genders = el('div', 'genders');
   [['Nam', '♂ Nam'], ['Nữ', '♀ Nữ'], ['', '⇄ Cả hai']].forEach(([g, text]) => {
-    const b = button(text, () => { w.g = g; [...genders.children].forEach(x => x.classList.toggle('sel', x === b)); }, 'soft' + (w.g === g ? ' sel' : ''));
+    const b = button(text, () => { if (g && !vip) return alert('Lọc theo giới tính dành cho VIP.'); w.g = g; [...genders.children].forEach(x => x.classList.toggle('sel', x === b)); }, 'soft' + (w.g === g ? ' sel' : ''));
     genders.append(b);
   });
   const slider = (value, label) => { const i = el('input', ''); i.type = 'range'; i.min = 18; i.max = 60; i.value = value; i.setAttribute('aria-label', label); return i; };
@@ -609,6 +700,7 @@ function openMatched(uid, other, name) {
   $('.row').after(button('🎲 Ghép người khác', () => matching(uid), 'soft chip'));
 }
 async function matching(uid) {
+  if (!await loadVip(uid) && !matchesLeft(uid)) return outOfMatches(uid);
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">Ghép nhắn tin</h2></div>
   <div class="call"><div class="ring">💬</div><h2 id="who">Đang tìm người phù hợp…</h2><p id="state">0:00</p><p id="want"></p>
   <div id="more" class="call" style="flex:0;width:100%"></div><button id="end">Hủy ghép</button></div>`);
@@ -626,6 +718,7 @@ async function matching(uid) {
   const found = (other, name, room) => {
     ref = null; off?.(); clearInterval(timer); clearInterval(clock);
     who.textContent = 'Đã tìm được một người lạ!';
+    if (!vip) { const q = quota(uid); q.used++; saveQuota(uid, q); }
     setTimeout(() => { if (!dead) anonChat(uid, other, name, room); }, 1200);
   };
   const started = Date.now();
@@ -907,6 +1000,7 @@ async function match(uid) {
   nav(uid, 'Ghép');
   watchChats(uid);
   goOnline(uid);
+  loadVip(uid);
   $('#pref').onclick = () => preferences();
   $('#bell').onclick = () => meetBell(uid);
   const hints = [...app.querySelectorAll('.cards small')];
