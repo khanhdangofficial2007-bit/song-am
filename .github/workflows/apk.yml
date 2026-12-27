@@ -14,12 +14,17 @@ jobs:
           java-version: 17
       - run: unzip song-am-app.zip
       - run: cp config.js index.html app.js song-am/www/
-      - run: npm install && npm install @capacitor/app@$(node -p "require('./node_modules/@capacitor/core/package.json').version.split('.')[0]") && npx cap add android && npx cap sync
+      - run: npm install && npm install @capacitor/app@$(node -p "require('./node_modules/@capacitor/core/package.json').version.split('.')[0]") @capacitor-community/admob@6 && npx cap add android && npx cap sync
         working-directory: song-am
       - name: Them quyen micro
         run: |
           sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <application#' app/src/main/AndroidManifest.xml
           grep RECORD_AUDIO app/src/main/AndroidManifest.xml
+        working-directory: song-am/android
+      - name: Them ma AdMob (ma thu nghiem)
+        run: |
+          sed -i 's#</application>#<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>#' app/src/main/AndroidManifest.xml
+          grep APPLICATION_ID app/src/main/AndroidManifest.xml
         working-directory: song-am/android
       - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: song-am/android
