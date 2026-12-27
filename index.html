@@ -3,19 +3,19 @@
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&family=Be+Vietnam+Pro:wght@400;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;margin:0}
-body{font:16px 'Be Vietnam Pro',system-ui,sans-serif;background:#eaf3ff;color:#1a2250}
+body{font:16px 'Be Vietnam Pro',system-ui,sans-serif;background:#f7f3ff;color:#1a2250}
 #app{max-width:420px;height:100vh;height:100dvh;margin:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
 input,button{font:inherit;border:0;border-radius:18px;padding:13px 16px;min-height:50px;min-width:0;background:#fff;color:inherit}
-button{background:#4b3df5;color:#fff;font-weight:600}
+button{background:#7c3aed;color:#fff;font-weight:600}
 button.soft{background:#fff;color:#1a2250}
 h1{font-size:40px}h2{font-size:24px}p,label{color:#545c7e}
 label{display:flex;flex-direction:column;gap:6px}
 .list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}
 .person{display:flex;gap:12px;align-items:center;text-align:left;flex-shrink:0}
-.av{width:42px;height:42px;border-radius:50%;background:#dcd9ff;color:#4b3df5;display:grid;place-items:center;flex-shrink:0}
+.av{width:42px;height:42px;border-radius:50%;background:#ead9ff;color:#7c3aed;display:grid;place-items:center;flex-shrink:0}
 .row{display:flex;gap:8px;align-items:center}.grow{flex:1}
 .m{background:#fff;border-radius:18px;padding:10px 14px;max-width:78%;align-self:flex-start;overflow-wrap:anywhere}
-.me{background:#4b3df5;color:#fff;align-self:flex-end}
+.me{background:#7c3aed;color:#fff;align-self:flex-end}
 .big{height:200px;border-radius:32px;font-size:24px}
 nav{display:flex;gap:8px;margin-top:auto}nav button{flex:1;padding:8px}
 .last{font-weight:400;font-size:14px;color:#545c7e;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -24,24 +24,24 @@ nav{gap:4px}nav button{font-size:12px;padding:6px 2px}
 .post{align-self:stretch;max-width:none;flex-shrink:0}.m{flex-shrink:0}
 .small{min-height:32px;padding:4px 10px;font-size:12px;margin-top:6px}
 .room{min-height:90px;font-size:20px}button.av{min-height:42px;padding:0}
-.brand{font:800 40px/1.6 'Baloo 2',sans-serif;text-align:center;border-radius:24px;background:linear-gradient(#f5ebc4,#eaf3ff);flex-shrink:0}
+.brand{font:800 40px/1.6 'Baloo 2',sans-serif;text-align:center;border-radius:24px;background:linear-gradient(#ffd6e7,#f7f3ff);flex-shrink:0}
 .cards{display:flex;gap:8px}.cards button{flex:1;min-width:0;background:#fff;color:#1a2250;padding:14px 4px;display:flex;flex-direction:column;align-items:center;gap:4px}
 .cards i{font:40px/1.3 sans-serif}.cards b{font-size:14px}.cards small{font-size:12px;font-weight:400;color:#545c7e}
 button.plain{background:none;color:#1a2250;padding:6px 0}.person .av{width:56px;height:56px;font-size:30px;background:#fff}
 #status{align-self:flex-end;margin-top:-62px;position:relative;box-shadow:0 4px 12px #0003}
 #app>.list{min-height:0}
 nav{background:#fff;margin:auto -16px -16px;padding:8px 6px}nav button{background:none;color:#545c7e;display:flex;flex-direction:column;align-items:center;border:2px solid transparent;white-space:nowrap}
-nav button.on{color:#4b3df5;border-color:#4b3df5}.ico{font-size:20px}
+nav button.on{color:#7c3aed;border-color:#7c3aed}.ico{font-size:20px}
 .room{background:#fff;color:#1a2250;text-align:left}
 select{font:inherit;border:0;border-radius:18px;padding:12px;background:#fff;color:inherit}
 #app{overflow-y:auto}
-.tab{background:none;color:#545c7e;padding:8px 2px;border:2px solid transparent}.tab.on{color:#4b3df5;border-color:#4b3df5}
+.tab{background:none;color:#545c7e;padding:8px 2px;border:2px solid transparent}.tab.on{color:#7c3aed;border-color:#7c3aed}
 .tag{background:none;color:#545c7e;padding:4px 0;display:flex;flex-direction:column;align-items:center}.tag.on{background:#fff}
 .tags .ico{font-size:36px}.item{display:flex;flex-direction:column;gap:8px;padding:8px 0 14px;border-bottom:1px solid #c9d3e6;flex-shrink:0}
 .chip{min-height:40px;padding:6px 12px;font-size:14px}.wrap{flex-wrap:wrap}.who{display:flex;gap:8px;align-items:center;text-align:left}
 .profile{align-items:center}.fab{align-self:flex-end;width:60px;height:60px;border-radius:50%;padding:0;font-size:26px;margin-top:-72px;position:relative}
 .cover{height:150px;border-radius:24px;padding:10px;display:flex;align-items:flex-start;justify-content:flex-end;flex-shrink:0}
-.person .av.big-av,.av.big-av{width:104px;height:104px;font-size:56px;margin:-60px 0 0 12px;border:4px solid #eaf3ff;position:relative}
+.person .av.big-av,.av.big-av{width:104px;height:104px;font-size:56px;margin:-60px 0 0 12px;border:4px solid #f7f3ff;position:relative}
 .pill{border:1px solid #b9c2da;border-radius:20px;padding:5px 12px;font-size:14px;color:#545c7e}.stats{gap:14px;font-size:14px}
 .center{text-align:center;margin-right:50px}button.plain#back{width:50px;font-size:26px}
 .menu{gap:2px}.menu-item{background:#fff;color:#1a2250;border-radius:0;text-align:left;min-height:56px;flex-shrink:0}.doc{font-size:17px;line-height:1.6}
@@ -53,6 +53,19 @@ body.dark :is(p,small,label,.last,button.plain,nav button,.tab,.tag,.pill){color
 .dock{justify-content:center}.dock button{background:#3b3a42}
 .pop{display:flex;flex-direction:column;background:#fff;border-radius:18px;box-shadow:0 6px 20px #0003;overflow:hidden;width:210px;flex-shrink:0}.pop[hidden]{display:none}
 .mini{font-size:12px;padding:10px 4px;min-height:74px}#menu{width:50px;font-size:24px}
+/* giao diện mới */
+button:not(.plain,.soft,.tab,.tag,.menu-item,.person,.cards button,nav button,.room,.dock button){background:linear-gradient(135deg,#7c3aed,#db2777)}
+.cards button,.pop,.card{box-shadow:0 4px 14px #7c3aed1f}
+input:focus-visible,select:focus-visible{outline:2px solid #7c3aed}
+#app:has(>.hero){padding:0;gap:0}
+.hero{background:linear-gradient(150deg,#4c1d95,#7c3aed 55%,#ec4899);color:#fff;padding:36px 24px 44px;flex-shrink:0}
+.hero p{color:#fff}
+.sheet{background:#fff;border-radius:28px 28px 0 0;margin-top:-22px;padding:22px 20px;display:flex;flex-direction:column;gap:10px;flex:1 0 auto}
+.sheet input{background:#f3effc}
+.sheet button.soft{border:1px solid #ddd3f5}
+.sheet button.plain{color:#7c3aed;min-height:36px}
+.or{text-align:center;font-size:14px}
+body.dark .sheet{background:#171c3d}body.dark .sheet input{background:#1c2248}body.dark .sheet button.plain{color:#c4b5fd}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>

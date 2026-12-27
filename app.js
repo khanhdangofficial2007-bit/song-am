@@ -252,7 +252,7 @@ async function userPage(uid, id) {
     stat(await count(`users/${id}/fans`), 'Người theo dõi');
     if (own) stat(await count(`users/${id}/visits`), 'Ghé thăm');
     const cover = el('div', 'cover'), top = el('div', 'item'), acts = el('div', 'row wrap'), tags = el('div', 'row wrap');
-    cover.style.background = `linear-gradient(135deg, #4b3df5, ${p.color || '#c9e8ff'})`;
+    cover.style.background = `linear-gradient(135deg, #7c3aed, ${p.color || '#c9e8ff'})`;
     if (own) cover.append(button('⚙️ Cài đặt', () => settings(uid)));
     else {
       cover.append(button('← Quay lại', () => match(uid)));
@@ -317,12 +317,42 @@ async function blockList(uid) {
     }
   } catch (e) { fail(e); }
 }
+// Điền email hỗ trợ của bạn vào đây (để trống thì không hiện)
+const SUPPORT_EMAIL = '';
+const AUTH_ERRORS = {
+  'auth/invalid-email': 'Email không hợp lệ.',
+  'auth/invalid-credential': 'Email hoặc mật khẩu không đúng.',
+  'auth/invalid-login-credentials': 'Email hoặc mật khẩu không đúng.',
+  'auth/email-already-in-use': 'Email này đã được đăng ký.',
+  'auth/weak-password': 'Mật khẩu cần từ 6 ký tự.',
+  'auth/operation-not-allowed': 'Cách đăng nhập này chưa được bật.',
+  'auth/unauthorized-domain': 'Tên miền này chưa được cấp phép trong Firebase.',
+  'auth/operation-not-supported-in-this-environment': 'Ứng dụng này chưa hỗ trợ cách đăng nhập đó. Hãy mở bằng trình duyệt.',
+  'auth/account-exists-with-different-credential': 'Email này đã dùng cách đăng nhập khác.'
+};
+const authFail = e => { if (e.code !== 'auth/popup-closed-by-user') alert(AUTH_ERRORS[e.code] || e.message); };
 function login() {
-  show(`<h1>Sóng Âm</h1><p>Gặp người mới qua từng tin nhắn.</p>
-  <input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Mật khẩu (từ 6 ký tự)">
-  <button id="in">Đăng nhập</button><button id="up" class="soft">Đăng ký</button><a href="demo.html">Xem bản mô phỏng</a>`);
-  $('#in').onclick = () => auth.signInWithEmailAndPassword($('#em').value, $('#pw').value).catch(fail);
-  $('#up').onclick = () => auth.createUserWithEmailAndPassword($('#em').value, $('#pw').value).catch(fail);
+  show(`<div class="hero"><h1>Sóng Âm</h1><p>Gặp người mới qua từng tin nhắn.</p></div>
+  <div class="sheet"><input id="em" type="email" placeholder="Email" autocomplete="email"><input id="pw" type="password" placeholder="Mật khẩu (từ 6 ký tự)" autocomplete="current-password">
+  <button id="in">Đăng nhập</button><button id="up" class="soft">Đăng ký</button><button id="forgot" class="plain">Quên mật khẩu?</button>
+  <p class="or">hoặc tiếp tục với</p><button id="google" class="soft">Google</button><button id="facebook" class="soft">Facebook</button>
+  <button id="help" class="plain">🎧 Cần hỗ trợ?</button></div>`);
+  $('#in').onclick = () => auth.signInWithEmailAndPassword($('#em').value, $('#pw').value).catch(authFail);
+  $('#up').onclick = () => auth.createUserWithEmailAndPassword($('#em').value, $('#pw').value).catch(authFail);
+  $('#forgot').onclick = () => {
+    const email = $('#em').value.trim();
+    if (!email) return alert('Hãy nhập email trước.');
+    auth.sendPasswordResetEmail(email).then(() => alert('Nếu email đã đăng ký, bạn sẽ nhận được thư đặt lại mật khẩu.')).catch(authFail);
+  };
+  $('#google').onclick = () => auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(authFail);
+  $('#facebook').onclick = () => auth.signInWithPopup(new firebase.auth.FacebookAuthProvider()).catch(authFail);
+  $('#help').onclick = loginHelp;
+}
+function loginHelp() {
+  const box = page('Hỗ trợ', login);
+  box.append(el('p', 'doc', 'Quên mật khẩu: quay lại, nhập email rồi bấm "Quên mật khẩu?". Nhớ kiểm tra cả thư rác.'),
+    el('p', 'doc', 'Không đăng nhập được: kiểm tra mạng và dùng đúng cách bạn đã đăng ký.'));
+  if (SUPPORT_EMAIL) box.append(item('✉️ Gửi email hỗ trợ', () => location.href = 'mailto:' + SUPPORT_EMAIL));
 }
 function profile(uid) {
   show(`<h2>Tạo hồ sơ</h2><input id="nm" maxlength="16" placeholder="Biệt danh">
