@@ -2,7 +2,8 @@ firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
 const app = document.getElementById('app'), $ = s => app.querySelector(s);
 let stop = () => {};
-const show = h => { stop(); stop = () => {}; app.innerHTML = h; };
+let openWith = ''; // người đang mở khung chat
+const show = h => { stop(); stop = () => {}; openWith = ''; app.innerHTML = h; };
 const fail = e => alert(e.message);
 const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (text) e.textContent = text; return e; };
 
@@ -11,6 +12,7 @@ function nav(uid, active) {
   [['Ghép', match, '💞'], ['Phòng', rooms, '🎙️'], ['Bảng tin', feed, '📰'], ['Chat', inbox, '💬'], ['Tôi', me, '👤']].forEach(([t, go, icon]) => {
     const b = el('button', t === active ? 'on' : '');
     b.append(el('span', 'ico', icon), el('span', '', t));
+    if (t === 'Chat' && unread.size) b.classList.add('dot');
     b.onclick = () => go(uid); n.append(b);
   });
   app.append(n);
@@ -349,7 +351,9 @@ async function userPage(uid, id) {
     cover.style.background = `linear-gradient(135deg, #7c3aed, ${p.color || '#c9e8ff'})`;
     if (own) cover.append(button('⚙️ Cài đặt', () => settings(uid)));
     else {
-      cover.append(button('← Quay lại', () => match(uid)));
+      const back = button('← Quay lại', () => match(uid));
+      back.id = 'back';
+      cover.append(back);
       acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name)),
         button('Chặn', () => report(uid, { from: id, text: 'Trang cá nhân' })));
     }
@@ -558,6 +562,7 @@ async function match(uid) {
   <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
   <button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
+  watchChats(uid);
   $('#status').onclick = () => feed(uid);
   $('#bot').onclick = () => botChat(uid);
   $('#room').onclick = () => openRoom(uid, ...ROOMS[Math.floor(Math.random() * ROOMS.length)]);
@@ -642,9 +647,52 @@ async function editProfile(uid) {
       save, el('p', '', 'Màu nền avatar'), colors);
   } catch (e) { fail(e); }
 }
+// Thông báo tin nhắn mới khi đang mở app
+const unread = new Set();
+let watching = '', unwatch = [];
+function stopWatch() {
+  unwatch.forEach(off => off()); unwatch = []; watching = ''; unread.clear();
+  document.querySelectorAll('.toast,.over').forEach(e => e.remove());
+}
+function toast(text, open) {
+  document.querySelectorAll('.toast').forEach(e => e.remove());
+  const t = button(text, () => { t.remove(); open(); }, 'toast');
+  document.body.append(t);
+  setTimeout(() => t.remove(), 4000);
+}
+async function watchChats(uid) {
+  if (watching === uid) return;
+  stopWatch(); watching = uid;
+  try {
+    const list = await others(uid);
+    if (watching !== uid) return;
+    list.forEach(p => {
+      let last; // lần đầu chỉ ghi nhớ tin cuối, không báo
+      unwatch.push(db.collection('chats/' + [uid, p.id].sort().join('_') + '/messages').orderBy('at').limitToLast(1).onSnapshot(s => {
+        const d = s.docs[s.docs.length - 1], id = d ? d.id : '', first = last === undefined;
+        if (id === last) return;
+        last = id;
+        if (first || !d || d.data().from === uid || openWith === p.id) return;
+        unread.add(p.id);
+        app.querySelectorAll('nav button').forEach(b => { if (b.textContent.includes('Chat')) b.classList.add('dot'); });
+        toast('💬 ' + p.name + ': ' + d.data().text, () => chat(uid, p.id, p.name));
+      }, () => {}));
+    });
+  } catch (e) { watching = ''; }
+}
+// Nút Back của điện thoại
+function goBack() {
+  const close = document.querySelector('.over .box > button:last-child'), back = $('#back'), home = $('nav button');
+  if (close) close.click();
+  else if (back) back.click();
+  else if (home && !home.classList.contains('on')) home.click();
+  else window.Capacitor.Plugins.App.exitApp();
+}
+window.Capacitor?.Plugins?.App?.addListener('backButton', goBack);
 function chat(uid, other, name) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
   <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="send">Gửi</button></div>`);
+  openWith = other; unread.delete(other);
   $('h2').textContent = name;
   $('h2').onclick = () => userPage(uid, other);
   const log = $('.list'), tx = $('#tx');
@@ -678,6 +726,6 @@ function chat(uid, other, name) {
 }
 auth.onAuthStateChanged(async u => {
   photos.clear();
-  if (!u) return login();
+  if (!u) { stopWatch(); return login(); }
   try { (await db.doc('users/' + u.uid).get()).exists ? match(u.uid) : profile(u.uid); } catch (e) { fail(e); }
 });
