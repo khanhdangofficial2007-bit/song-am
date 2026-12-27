@@ -1,0 +1,31 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sóng Âm</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:16px system-ui,sans-serif;background:#eaf3ff;color:#1a2250}
+#app{max-width:420px;height:100vh;height:100dvh;margin:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+input,button{font:inherit;border:0;border-radius:18px;padding:13px 16px;min-height:50px;min-width:0;background:#fff;color:inherit}
+button{background:#4b3df5;color:#fff;font-weight:600}
+button.soft{background:#fff;color:#1a2250}
+h1{font-size:40px}h2{font-size:24px}p,label{color:#545c7e}
+label{display:flex;flex-direction:column;gap:6px}
+.list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.person{display:flex;gap:12px;align-items:center;text-align:left;flex-shrink:0}
+.av{width:42px;height:42px;border-radius:50%;background:#dcd9ff;color:#4b3df5;display:grid;place-items:center;flex-shrink:0}
+.row{display:flex;gap:8px;align-items:center}.grow{flex:1}
+.m{background:#fff;border-radius:18px;padding:10px 14px;max-width:78%;align-self:flex-start;overflow-wrap:anywhere}
+.me{background:#4b3df5;color:#fff;align-self:flex-end}
+.big{height:200px;border-radius:32px;font-size:24px}
+nav{display:flex;gap:8px;margin-top:auto}nav button{flex:1;padding:8px}
+.last{font-weight:400;font-size:14px;color:#545c7e;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.person .grow{min-width:0}nav button{font-size:14px}
+nav{gap:4px}nav button{font-size:12px;padding:6px 2px}
+.post{align-self:stretch;max-width:none;flex-shrink:0}.m{flex-shrink:0}
+.small{min-height:32px;padding:4px 10px;font-size:12px;margin-top:6px}
+.room{min-height:90px;font-size:20px;background:linear-gradient(#4b3df5,#4b3df5)}button.av{min-height:42px;padding:0}
+</style></head>
+<body><div id="app">Đang tải…</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="config.js"></script><script src="app.js"></script></body></html>
