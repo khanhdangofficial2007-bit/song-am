@@ -102,10 +102,94 @@ function rooms(uid) {
   });
   nav(uid, 'Phòng');
 }
-function feed(uid) {
-  show(`<h2>Bảng tin</h2>${composer('Hôm nay bạn thế nào?')}`);
+const info = p => [p.age ? ({ Nam: '♂', 'Nữ': '♀' }[p.gender] || '') + p.age : '', p.city].filter(Boolean).join(' · ');
+const button = (text, fn, cls = 'soft chip') => { const b = el('button', cls, text); b.onclick = fn; return b; };
+function followButton(uid, id, on) {
+  const ref = db.doc(`users/${uid}/follows/${id}`);
+  const b = button(on ? 'Đang theo dõi' : 'Theo dõi', async () => {
+    try { on ? await ref.delete() : await ref.set({ on: true }); on = !on; b.textContent = on ? 'Đang theo dõi' : 'Theo dõi'; } catch (e) { fail(e); }
+  });
+  return b;
+}
+async function postCard(uid, x, id, p, follows) {
+  const card = el('div', 'item'), head = el('div', 'row'), who = el('button', 'plain grow who'), acts = el('div', 'row wrap');
+  who.append(avatar(p), el('b', '', p.name));
+  who.onclick = () => userPage(uid, p.id);
+  head.append(who);
+  if (p.id !== uid) head.append(followButton(uid, p.id, follows.has(p.id)), button('Báo cáo', () => report(uid, x)));
+  const hearts = db.collection(`posts/${id}/hearts`);
+  const h = await hearts.get();
+  let mine = h.docs.some(d => d.id === uid), n = h.size;
+  const like = button('', async () => {
+    try { mine ? await hearts.doc(uid).delete() : await hearts.doc(uid).set({ on: true }); n += mine ? -1 : 1; mine = !mine; paint(); } catch (e) { fail(e); }
+  });
+  const paint = () => like.textContent = (mine ? '❤️ ' : '🤍 ') + n;
+  paint();
+  if (p.id !== uid) acts.append(button('Say Hi', () => chat(uid, p.id, p.name)));
+  acts.append(like, button('💬 Bình luận', () => {
+    show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>Bình luận</h2></div><p id="pt"></p>${composer('Viết bình luận')}`);
+    $('#pt').textContent = x.name + ': ' + x.text;
+    $('#back').onclick = () => feed(uid);
+    board(uid, db.collection(`posts/${id}/comments`));
+  }), button('↗ Sao chép', () => navigator.clipboard.writeText(x.text).then(() => alert('Đã sao chép.')).catch(fail)));
+  card.append(head, el('small', '', info(p)), el('div', '', x.text), acts);
+  return card;
+}
+async function loadPosts(uid) {
+  const [u, f, b, q] = await Promise.all([db.collection('users').limit(50).get(), db.collection(`users/${uid}/follows`).get(),
+    db.collection(`users/${uid}/blocks`).get(), db.collection('posts').orderBy('at', 'desc').limit(30).get()]);
+  const users = new Map(u.docs.map(d => [d.id, { id: d.id, ...d.data() }]));
+  const blocked = new Set(b.docs.map(d => d.id));
+  return { users, follows: new Set(f.docs.map(d => d.id)), posts: q.docs.filter(d => !blocked.has(d.data().from)) };
+}
+const cards = (uid, list, d) => Promise.all(list.map(q => {
+  const x = q.data();
+  return postCard(uid, x, q.id, d.users.get(x.from) || { id: x.from, name: x.name }, d.follows);
+}));
+async function feed(uid, tab = 'Gợi ý', tag = '') {
+  show(`<div class="row tabs"></div><div class="row tags"></div><div class="list">Đang tải…</div><button id="write" class="fab" aria-label="Viết bài">✍️</button>`);
   nav(uid, 'Bảng tin');
-  board(uid, db.collection('posts'), true);
+  ['Theo dõi', 'Gợi ý', 'Mới nhất'].forEach(t => $('.tabs').append(button(t, () => feed(uid, t), 'tab grow' + (t === tab ? ' on' : ''))));
+  [['🎆', '#cuốinăm'], ['❓', '#hỏimọingười'], ['📚', '#mớihọc'], ['💪', '#kiêntrì']].forEach(([i, t]) => {
+    const b = button('', () => feed(uid, tab, tag === t ? '' : t), 'plain tag grow' + (tag === t ? ' on' : ''));
+    b.append(el('span', 'ico', i), el('small', '', t));
+    $('.tags').append(b);
+  });
+  $('#write').onclick = async () => {
+    const text = (prompt('Bạn đang nghĩ gì?', tag && tag + ' ') || '').trim().slice(0, 500);
+    if (!text) return;
+    try {
+      const name = (await db.doc('users/' + uid).get()).data().name;
+      await db.collection('posts').add({ from: uid, name, text, at: now() });
+      feed(uid, 'Mới nhất');
+    } catch (e) { fail(e); }
+  };
+  const box = $('.list');
+  try {
+    const d = await loadPosts(uid);
+    const list = d.posts.filter(q => (tab !== 'Theo dõi' || d.follows.has(q.data().from)) && q.data().text.includes(tag));
+    const out = await cards(uid, list, d);
+    if (tab === 'Gợi ý') {
+      const score = new Map(await Promise.all(list.map(async (q, i) => [out[i], (await db.collection(`posts/${q.id}/hearts`).get()).size])));
+      out.sort((a, b) => score.get(b) - score.get(a));
+    }
+    box.replaceChildren(...out);
+    if (!out.length) box.textContent = 'Chưa có bài nào.';
+  } catch (e) { fail(e); }
+}
+async function userPage(uid, id) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>Trang cá nhân</h2></div><div class="list">Đang tải…</div>`);
+  $('#back').onclick = () => match(uid);
+  const box = $('.list');
+  try {
+    const d = await loadPosts(uid), p = d.users.get(id);
+    if (!p) return box.textContent = 'Không tìm thấy người này.';
+    const top = el('div', 'item profile'), acts = el('div', 'row');
+    if (id !== uid) acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name), 'chip'),
+      button('Chặn', () => report(uid, { from: id, text: 'Trang cá nhân' })));
+    top.append(avatar(p), el('h2', '', p.name), el('p', '', info(p) || 'Chưa cập nhật hồ sơ'), acts);
+    box.replaceChildren(top, ...await cards(uid, d.posts.filter(q => q.data().from === id), d));
+  } catch (e) { fail(e); }
 }
 function login() {
   show(`<h1>Sóng Âm</h1><p>Gặp người mới qua từng tin nhắn.</p>
@@ -126,14 +210,31 @@ function profile(uid) {
     batch.commit().then(() => match(uid)).catch(() => alert('Không tạo được. Bạn cần đủ 18 tuổi.'));
   };
 }
+// Bot thử nghiệm: chạy ngay trên máy, không lưu gì lên Firebase
+function botChat(uid) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>🤖 Bot thử nghiệm</h2></div>${composer('Nhắn thử cho bot')}`);
+  const log = $('.list'), tx = $('#tx');
+  const add = (text, mine) => { log.append(el('div', 'm' + (mine ? ' me' : ''), text)); log.scrollTop = log.scrollHeight; };
+  const replies = ['Nghe hay đó, kể thêm đi.', 'Hôm nay của bạn thế nào?', 'Bạn thích nghe nhạc gì?', 'Mình là bot, nhưng vẫn nghe bạn nhé.'];
+  let i = 0;
+  add('Chào bạn! Mình là bot tự động, không phải người thật.');
+  $('#send').onclick = () => {
+    const text = tx.value.trim(); if (!text) return;
+    tx.value = ''; add(text, true);
+    setTimeout(() => add(/chào|hello|hi/i.test(text) ? 'Chào bạn 👋' : replies[i++ % replies.length]), 700);
+  };
+  tx.onkeydown = e => { if (e.key === 'Enter') $('#send').click(); };
+  $('#back').onclick = () => match(uid);
+}
 async function match(uid) {
   show(`<div class="brand">Sóng Âm</div><div class="cards">
   <button id="go"><i>💬</i><b>Nhắn tin</b><small>Ghép ngẫu nhiên</small></button>
   <button disabled><i>📞</i><b>Gọi điện</b><small>Sắp có</small></button>
   <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
-  <div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
+  <button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
   $('#status').onclick = () => feed(uid);
+  $('#bot').onclick = () => botChat(uid);
   $('#room').onclick = () => openRoom(uid, ...ROOMS[Math.floor(Math.random() * ROOMS.length)]);
   const box = $('.list'), go = $('#go');
   try {
@@ -147,7 +248,7 @@ async function match(uid) {
       const b = el('button', 'person plain'), info = el('span', 'grow');
       info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', p.city || 'Chạm để chào bạn mới'));
       b.append(avatar(p), info);
-      b.onclick = () => chat(uid, p.id, p.name);
+      b.onclick = () => userPage(uid, p.id);
       return b;
     }));
     if (!l.length) box.textContent = 'Chưa có ai ở đây.';
@@ -198,6 +299,7 @@ function chat(uid, other, name) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
   <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="send">Gửi</button></div>`);
   $('h2').textContent = name;
+  $('h2').onclick = () => userPage(uid, other);
   const log = $('.list'), tx = $('#tx');
   const ref = db.collection('chats/' + [uid, other].sort().join('_') + '/messages');
   const likes = db.collection(`likes/${[uid, other].sort().join('_')}/by`), title = $('h2'), like = $('#like');
