@@ -20,25 +20,47 @@ async function others(uid) {
   const blocked = new Set(b.docs.map(d => d.id));
   return u.docs.filter(d => d.id !== uid && !blocked.has(d.id)).map(d => ({ id: d.id, name: d.data().name, color: d.data().color, gender: d.data().gender, age: d.data().age, city: d.data().city }));
 }
-async function inbox(uid) {
-  show(`<h2>Tin nhắn</h2><button id="all" class="soft">Tìm người mới</button><div class="list">Đang tải…</div>`);
+const lastSent = new Map();
+// Chặn gửi lại đúng nội dung đó vào cùng một nơi trong 10 giây
+function repeated(place, text) {
+  const last = lastSent.get(place);
+  if (last && last.text === text && Date.now() - last.time < 10000) { alert('Bạn vừa gửi tin này rồi.'); return true; }
+  lastSent.set(place, { text, time: Date.now() });
+  return false;
+}
+async function inbox(uid, find = '', contacts = false) {
+  show(`<div class="row"><button id="menu" class="plain" aria-label="Mở menu">☰</button><h2 class="grow center">${contacts ? 'Liên lạc' : 'Trò chuyện'}</h2></div>
+  <div class="pop" hidden></div><div class="row strip"></div><div class="list">Đang tải…</div>`);
   nav(uid, 'Chat');
-  $('#all').onclick = () => people(uid);
-  const box = $('.list');
-  try {
-    const rows = await Promise.all((await others(uid)).map(async p => {
-      const q = await db.collection('chats/' + [uid, p.id].sort().join('_') + '/messages').orderBy('at').limitToLast(1).get();
-      return q.empty ? null : { ...p, m: q.docs[0].data() };
+  const pop = $('.pop'), box = $('.list'), strip = $('.strip');
+  $('#menu').onclick = () => pop.hidden = !pop.hidden;
+  pop.append(item('👤 Thêm bạn', () => people(uid)),
+    item('🔍 Tìm chat', () => inbox(uid, (prompt('Nhập tên cần tìm:') || '').trim())),
+    item('📇 Liên lạc', () => inbox(uid, '', true)),
+    item('🎧 Phản hồi', async () => {
+      const text = (prompt('Góp ý của bạn:') || '').trim().slice(0, 500);
+      if (!text) return;
+      try { await db.collection('reports').add({ by: uid, about: 'feedback', text }); alert('Đã gửi. Cảm ơn bạn!'); } catch (e) { fail(e); }
     }));
-    const l = rows.filter(Boolean).sort((a, b) => (b.m.at?.toMillis() || 0) - (a.m.at?.toMillis() || 0));
-    box.replaceChildren(...l.map(p => {
-      const b = el('button', 'soft person'), info = el('span', 'grow');
-      info.append(el('div', '', p.name), el('div', 'last', (p.m.from === uid ? 'Bạn: ' : '') + p.m.text));
-      b.append(avatar(p), info, el('small', '', p.m.at ? p.m.at.toDate().toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' }) : ''));
-      b.onclick = () => chat(uid, p.id, p.name);
+  ROOMS.forEach(([id, name, icon]) => strip.append(button(`${icon} ${name}`, () => openRoom(uid, id, name), 'soft mini grow')));
+  try {
+    let l = (await others(uid)).filter(p => p.name.toLowerCase().includes(find.toLowerCase()));
+    if (contacts) {
+      const f = new Set((await db.collection(`users/${uid}/follows`).get()).docs.map(d => d.id));
+      l = l.filter(p => f.has(p.id));
+    }
+    const rows = await Promise.all(l.map(async p => {
+      const q = await db.collection('chats/' + [uid, p.id].sort().join('_') + '/messages').orderBy('at').limitToLast(1).get();
+      return { ...p, m: q.empty ? null : q.docs[0].data() };
+    }));
+    const out = rows.filter(p => contacts || p.m).sort((a, b) => (b.m?.at?.toMillis() || 0) - (a.m?.at?.toMillis() || 0));
+    box.replaceChildren(...out.map(p => {
+      const b = button('', () => chat(uid, p.id, p.name), 'person plain'), text = el('span', 'grow');
+      text.append(el('b', '', p.name), el('div', 'last', p.m ? (p.m.from === uid ? 'Bạn: ' : '') + p.m.text : 'Chạm để nhắn tin'));
+      b.append(avatar(p), text, el('small', '', p.m?.at ? p.m.at.toDate().toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' }) : ''));
       return b;
     }));
-    if (!l.length) box.textContent = 'Chưa có tin nhắn. Hãy ghép đôi để bắt đầu.';
+    if (!out.length) box.textContent = 'Không có cuộc trò chuyện nào.';
   } catch (e) { fail(e); }
 }
 const ANIMALS = ['🐱', '🐼', '🐰', '🐸', '🐬', '🦊', '🐨', '🐯'];
@@ -80,9 +102,9 @@ async function board(uid, ref, newest) {
       if (!newest) box.scrollTop = box.scrollHeight;
     }, fail);
     send.onclick = () => {
-      const text = tx.value.trim(); if (!text) return;
+      const text = tx.value.trim(); if (!text || repeated(ref.path, text)) return;
       tx.value = '';
-      ref.add({ from: uid, name, text, at: now() }).catch(e => { tx.value = text; fail(e); });
+      ref.add({ from: uid, name, text, at: now() }).catch(e => { lastSent.delete(ref.path); tx.value = text; fail(e); });
     };
   } catch (e) { fail(e); }
 }
@@ -419,9 +441,9 @@ function chat(uid, other, name) {
   }, fail);
   stop = () => { offLike(); offMsg(); };
   $('#send').onclick = () => {
-    const text = tx.value.trim(); if (!text) return;
+    const text = tx.value.trim(); if (!text || repeated(ref.path, text)) return;
     tx.value = '';
-    ref.add({ from: uid, text, at: firebase.firestore.FieldValue.serverTimestamp() }).catch(e => { tx.value = text; fail(e); });
+    ref.add({ from: uid, text, at: firebase.firestore.FieldValue.serverTimestamp() }).catch(e => { lastSent.delete(ref.path); tx.value = text; fail(e); });
   };
   tx.onkeydown = e => { if (e.key === 'Enter') $('#send').click(); };
   $('#back').onclick = () => inbox(uid);
