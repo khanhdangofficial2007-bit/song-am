@@ -1629,6 +1629,39 @@ function goBack() {
   else window.Capacitor.Plugins.App.exitApp();
 }
 window.Capacitor?.Plugins?.App?.addListener('backButton', goBack);
+// Nhãn dán tự vẽ
+const EYES = '<circle cx="24" cy="34" r="4"/><circle cx="48" cy="34" r="4"/>';
+const HAPPY = '<path d="M19 35q5-7 10 0M43 35q5-7 10 0" fill="none" stroke="#2b2250" stroke-width="3" stroke-linecap="round"/>';
+const STICKERS = {
+  hi: ['#ffd6e7', EYES + '<path d="M28 44q8 9 16 0" fill="none" stroke="#2b2250" stroke-width="3"/><text x="50" y="18" font-size="16">👋</text>'],
+  love: ['#ffc2cf', HAPPY + '<path d="M30 45q6 9 12 0z"/><text x="48" y="18" font-size="18">💗</text>'],
+  haha: ['#fff0a8', HAPPY + '<path d="M24 42h24q-3 16-12 16t-12-16z"/>'],
+  sad: ['#cfe6ff', EYES + '<path d="M28 52q8-9 16 0" fill="none" stroke="#2b2250" stroke-width="3"/><path d="M22 41q-6 11 1 12t-1-12z" fill="#4ba3ff"/>'],
+  sleep: ['#e4d8ff', '<path d="M19 34h10M43 34h10M31 48h10" stroke="#2b2250" stroke-width="3"/><text x="48" y="18" font-size="16">💤</text>'],
+  shy: ['#d5f5df', EYES + '<circle cx="17" cy="45" r="6" fill="#ff9db8"/><circle cx="55" cy="45" r="6" fill="#ff9db8"/><path d="M31 47q5 4 10 0" fill="none" stroke="#2b2250" stroke-width="3"/>']
+};
+const stickerSrc = k => { const [c, f] = STICKERS[k]; return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 72" fill="#2b2250"><path d="M8 24L14 4l14 11zM64 24L58 4 44 15z" fill="${c}"/><ellipse cx="36" cy="40" rx="32" ry="29" fill="${c}"/>${f}</svg>`); };
+function bubble(uid, x) {
+  const mine = x.from === uid, m = el('div', 'm' + (mine ? ' me' : ''));
+  const pic = (src, cls) => { const i = el('img', cls); i.src = src; i.alt = x.text; m.textContent = ''; m.append(i); return i; };
+  if (STICKERS[x.st]) { m.className += ' stk'; pic(stickerSrc(x.st), 'sticker'); }
+  else if (x.img && isPhoto(x.img)) { m.className += ' pic'; const i = pic(x.img, mine ? 'photo' : 'photo veil'); i.onclick = () => i.classList.toggle('veil'); }
+  else m.textContent = x.text;
+  return m;
+}
+function shrink(file, done) {
+  const i = new Image(), url = URL.createObjectURL(file);
+  i.onload = () => {
+    const k = Math.min(1, 700 / Math.max(i.width, i.height)), c = document.createElement('canvas');
+    c.width = i.width * k; c.height = i.height * k; c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    let data = c.toDataURL('image/jpeg', 0.7);
+    if (data.length > 190000) data = c.toDataURL('image/jpeg', 0.4);
+    data.length > 190000 ? alert('Ảnh quá lớn, hãy chọn ảnh khác.') : done(data);
+  };
+  i.onerror = () => alert('Không đọc được ảnh.');
+  i.src = url;
+}
 function chat(uid, other, name) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
   <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="wave" class="soft" aria-label="Vẫy tay">👋</button><button id="send">Gửi</button></div>`);
@@ -1645,7 +1678,7 @@ function chat(uid, other, name) {
   }, fail);
   like.onclick = () => likes.doc(uid).set({ on: true }).catch(fail);
   const offMsg = ref.orderBy('at').limitToLast(100).onSnapshot(s => {
-    log.replaceChildren(...s.docs.map(d => el('div', 'm' + (d.data().from === uid ? ' me' : ''), d.data().text)));
+    log.replaceChildren(...s.docs.map(d => bubble(uid, d.data())));
     log.scrollTop = log.scrollHeight;
   }, fail);
   stop = () => { offLike(); offMsg(); };
@@ -1655,6 +1688,17 @@ function chat(uid, other, name) {
     ref.add({ from: uid, text, at: firebase.firestore.FieldValue.serverTimestamp() }).catch(e => { lastSent.delete(ref.path); tx.value = text; fail(e); });
   };
   tx.onkeydown = e => { if (e.key === 'Enter') $('#send').click(); };
+  const post = extra => ref.add({ from: uid, at: now(), ...extra }).catch(fail);
+  const tools = el('div', 'tools'), tray = el('div', 'tray'), file = el('input', '');
+  file.type = 'file'; file.accept = 'image/*'; file.hidden = true; tray.hidden = true;
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    if ((await likes.get()).size < 2) return alert('Hai người cần cùng bấm Thích mới gửi được ảnh.');
+    shrink(f, img => post({ text: '📷 Ảnh', img }));
+  };
+  Object.keys(STICKERS).forEach(k => { const b = el('button', 'plain'), i = el('img', ''); i.src = stickerSrc(k); i.alt = k; b.append(i); b.onclick = () => { tray.hidden = true; post({ text: '🎀 Nhãn dán', st: k }); }; tray.append(b); });
+  tools.append(button('🖼️ Ảnh', () => file.click()), button('🎀 Nhãn dán', () => { tray.hidden = !tray.hidden; }), file);
+  log.after(tools, tray);
   $('#back').onclick = () => inbox(uid);
   $('#bad').onclick = async () => {
     if (!confirm('Báo cáo và chặn người này?')) return;
