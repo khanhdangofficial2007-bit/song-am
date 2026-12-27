@@ -837,6 +837,7 @@ async function postCard(uid, x, id, p, follows) {
   const paint = () => like.textContent = (mine ? '❤️ ' : '🤍 ') + n;
   paint();
   if (p.id !== uid) acts.append(button('Say Hi', () => chat(uid, p.id, p.name)));
+  if (p.id === uid) acts.append(button('🗑 Xóa bài', () => { if (confirm('Xóa bài này?')) db.doc('posts/' + id).delete().then(() => card.remove()).catch(fail); }));
   acts.append(like, button('💬 Bình luận', () => {
     show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>Bình luận</h2></div><p id="pt"></p>${composer('Viết bình luận')}`);
     $('#pt').textContent = x.name + ': ' + x.text;
@@ -946,6 +947,27 @@ function page(title, back) {
   return $('.list');
 }
 const item = (text, fn) => button(text + '  ›', fn, 'menu-item');
+function deleteAccount(uid) {
+  const box = page('Xóa tài khoản', () => settings(uid));
+  const pw = el('input', ''); pw.type = 'password'; pw.placeholder = 'Nhập lại mật khẩu';
+  const ok = button('Xóa vĩnh viễn', async () => {
+    const user = auth.currentUser;
+    if (!pw.value || !confirm('Không thể khôi phục. Xóa tài khoản?')) return;
+    ok.disabled = true;
+    try {
+      await user.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(user.email, pw.value));
+      const posts = await db.collection('posts').where('from', '==', uid).get();
+      for (const d of posts.docs) await d.ref.delete();
+      await db.doc('photos/' + uid).delete();
+      const batch = db.batch();
+      batch.delete(db.doc('users/' + uid));
+      batch.delete(db.doc('private/' + uid));
+      await batch.commit();
+      await user.delete();
+    } catch (e) { ok.disabled = false; fail(e); }
+  }, 'soft');
+  box.append(el('p', 'doc', 'Hồ sơ, ảnh đại diện, bài đăng và tài khoản sẽ bị xóa. Tin nhắn và bình luận đã gửi vẫn còn.'), pw, ok);
+}
 function settings(uid) {
   const box = page('Cài đặt', () => me(uid));
   const text = (title, body) => () => {
@@ -965,7 +987,8 @@ function settings(uid) {
     item('Trung tâm an toàn', text('Trung tâm an toàn', 'Không chia sẻ địa chỉ, mật khẩu, mã OTP hay thông tin ngân hàng. Không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.')),
     item('Về chúng tôi', text('Về chúng tôi', 'Sóng Âm là ứng dụng trò chuyện và kết bạn.')),
     item('Danh sách chặn', () => blockList(uid)),
-    item('Đăng xuất', () => auth.signOut()));
+    item('Đăng xuất', () => auth.signOut()),
+    item('Xóa tài khoản', () => deleteAccount(uid)));
   // Mục duyệt ảnh chỉ hiện với quản trị viên
   db.doc('admins/' + uid).get().then(d => { if (d.exists && box.isConnected) box.prepend(item('🛡️ Duyệt ảnh', () => review(uid))); }).catch(() => {});
 }
@@ -1608,7 +1631,8 @@ function goBack() {
 window.Capacitor?.Plugins?.App?.addListener('backButton', goBack);
 function chat(uid, other, name) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
-  <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="send">Gửi</button></div>`);
+  <div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="wave" class="soft" aria-label="Vẫy tay">👋</button><button id="send">Gửi</button></div>`);
+  $('#wave').onclick = () => { $('#tx').value = '👋'; $('#send').click(); };
   openWith = other; unread.delete(other);
   $('h2').textContent = name;
   $('h2').onclick = () => userPage(uid, other);
