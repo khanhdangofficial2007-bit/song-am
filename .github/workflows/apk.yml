@@ -26,7 +26,7 @@ jobs:
           sed -i 's#</application>#<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713"/>\n    </application>#' app/src/main/AndroidManifest.xml
           grep APPLICATION_ID app/src/main/AndroidManifest.xml
         working-directory: song-am/android
-      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - run: chmod +x gradlew && (./gradlew assembleDebug || (sleep 90 && ./gradlew assembleDebug) || (sleep 180 && ./gradlew assembleDebug))
         working-directory: song-am/android
       - uses: actions/upload-artifact@v4
         with:
