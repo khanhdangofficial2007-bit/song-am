@@ -298,7 +298,7 @@ function settings(uid) {
     }),
     item('Chỉnh sửa hồ sơ', () => editProfile(uid)),
     item('Thay đổi màu đại diện', () => editProfile(uid)),
-    item('Trung tâm hỗ trợ', text('Trung tâm hỗ trợ', 'Ghép: tìm bạn mới. Phòng: trò chuyện nhóm. Bảng tin: đăng trạng thái. Gặp người xấu, hãy bấm Báo cáo.')),
+    item('Trung tâm hỗ trợ', () => support(() => settings(uid), uid)),
     item('Hướng dẫn cộng đồng', text('Hướng dẫn cộng đồng', 'Tôn trọng nhau. Không quấy rối, không gửi nội dung nhạy cảm, không lừa đảo hay xin tiền. Chỉ dành cho người từ 18 tuổi.')),
     item('Trung tâm an toàn', text('Trung tâm an toàn', 'Không chia sẻ địa chỉ, mật khẩu, mã OTP hay thông tin ngân hàng. Không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.')),
     item('Về chúng tôi', text('Về chúng tôi', 'Sóng Âm là ứng dụng trò chuyện và kết bạn.')),
@@ -346,13 +346,49 @@ function login() {
   };
   $('#google').onclick = () => auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(authFail);
   $('#facebook').onclick = () => auth.signInWithPopup(new firebase.auth.FacebookAuthProvider()).catch(authFail);
-  $('#help').onclick = loginHelp;
+  $('#help').onclick = () => support(login);
 }
-function loginHelp() {
-  const box = page('Hỗ trợ', login);
-  box.append(el('p', 'doc', 'Quên mật khẩu: quay lại, nhập email rồi bấm "Quên mật khẩu?". Nhớ kiểm tra cả thư rác.'),
-    el('p', 'doc', 'Không đăng nhập được: kiểm tra mạng và dùng đúng cách bạn đã đăng ký.'));
-  if (SUPPORT_EMAIL) box.append(item('✉️ Gửi email hỗ trợ', () => location.href = 'mailto:' + SUPPORT_EMAIL));
+const FAQ = [
+  ['🔑 Tôi quên mật khẩu', 'Ở màn đăng nhập, nhập email rồi bấm "Quên mật khẩu?". Nhớ kiểm tra cả thư rác.'],
+  ['📶 Không đăng nhập được', 'Kiểm tra mạng, email, mật khẩu và dùng đúng cách bạn đã đăng ký.'],
+  ['🎂 Không tạo được hồ sơ', 'Bạn cần nhập đủ biệt danh, ngày sinh và phải từ 18 tuổi trở lên.'],
+  ['💬 Làm sao để ghép bạn mới?', 'Vào mục Ghép rồi bấm "Nhắn tin" để được ghép ngẫu nhiên.'],
+  ['📞 Khi nào có gọi điện?', 'Tính năng gọi điện đang được phát triển.'],
+  ['🎨 Sửa hồ sơ, đổi màu đại diện', 'Vào Tôi, bấm Cài đặt, chọn "Chỉnh sửa hồ sơ".'],
+  ['🚫 Chặn hoặc báo cáo người xấu', 'Bấm "Chặn" trong khung chat, hoặc "Báo cáo" dưới tin nhắn. Bỏ chặn tại Cài đặt, mục Danh sách chặn.']
+];
+// uid chỉ có khi đã đăng nhập
+function support(back, uid) {
+  const box = page('Hỗ trợ', back);
+  box.classList.add('help');
+  const hero = el('div', 'help-hero'), find = el('input', ''), none = el('p', '', 'Không tìm thấy câu hỏi phù hợp.');
+  find.type = 'search'; find.placeholder = 'Tìm câu hỏi…'; find.setAttribute('aria-label', 'Tìm câu hỏi');
+  hero.append(el('b', '', '🎧 Chúng tôi giúp gì cho bạn?'), find);
+  const list = FAQ.map(([q, text]) => {
+    const d = el('details', 'faq');
+    d.append(el('summary', '', q), el('p', '', text));
+    return d;
+  });
+  none.hidden = true;
+  find.oninput = () => {
+    const k = find.value.trim().toLowerCase();
+    list.forEach(d => d.hidden = !d.textContent.toLowerCase().includes(k));
+    none.hidden = list.some(d => !d.hidden);
+  };
+  box.append(hero, el('h3', '', 'Câu hỏi thường gặp'), ...list, none, el('h3', '', 'Liên hệ'));
+  if (uid) {
+    const tx = el('textarea', ''), send = button('Gửi yêu cầu', async () => {
+      const text = tx.value.trim();
+      if (!text) return alert('Hãy mô tả vấn đề của bạn.');
+      send.disabled = true;
+      try { await db.collection('reports').add({ by: uid, about: 'feedback', text }); tx.value = ''; alert('Đã gửi. Cảm ơn bạn!'); } catch (e) { fail(e); }
+      send.disabled = false;
+    }, '');
+    tx.rows = 4; tx.maxLength = 500; tx.placeholder = 'Mô tả vấn đề của bạn'; tx.setAttribute('aria-label', 'Mô tả vấn đề');
+    box.append(tx, send);
+  } else if (!SUPPORT_EMAIL) box.append(el('p', '', 'Đăng nhập rồi vào Tôi, Cài đặt, Trung tâm hỗ trợ để gửi yêu cầu.'));
+  if (SUPPORT_EMAIL) box.append(button('✉️ Gửi email hỗ trợ', () => location.href = 'mailto:' + SUPPORT_EMAIL, 'soft'));
+  box.append(el('div', 'safe', '🛡️ Không chia sẻ mật khẩu, mã OTP và không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.'));
 }
 function profile(uid) {
   show(`<h2>Tạo hồ sơ</h2><input id="nm" maxlength="16" placeholder="Biệt danh">

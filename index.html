@@ -66,6 +66,18 @@ input:focus-visible,select:focus-visible{outline:2px solid #7c3aed}
 .sheet button.plain{color:#7c3aed;min-height:36px}
 .or{text-align:center;font-size:14px}
 body.dark .sheet{background:#171c3d}body.dark .sheet input{background:#1c2248}body.dark .sheet button.plain{color:#c4b5fd}
+/* trung tâm hỗ trợ */
+.help{gap:10px}.help>*{flex-shrink:0}
+.help-hero{background:linear-gradient(135deg,#4c1d95,#7c3aed 60%,#ec4899);color:#fff;border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.help-hero b{font-size:21px}.help-hero input{background:#fff;color:#1a2250}
+.help h3{font-size:16px;margin-top:8px}
+.faq{background:#fff;border-radius:18px;padding:0 16px}
+.faq summary{padding:15px 0;font-weight:600;cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:12px}
+.faq summary::after{content:'+';color:#7c3aed;font-size:20px;line-height:1}.faq[open] summary::after{content:'−'}
+.faq p{padding-bottom:14px;line-height:1.6}
+.safe{background:#fff0f3;color:#8a1538;border-radius:18px;padding:14px 16px;line-height:1.6}
+textarea{font:inherit;border:0;border-radius:18px;padding:13px 16px;background:#fff;color:inherit;resize:none}
+body.dark .faq,body.dark textarea{background:#1c2248;color:#eef0ff}body.dark .safe{background:#3a1830;color:#ffd5df}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
