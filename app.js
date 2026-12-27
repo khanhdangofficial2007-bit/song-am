@@ -107,7 +107,9 @@ const button = (text, fn, cls = 'soft chip') => { const b = el('button', cls, te
 function followButton(uid, id, on) {
   const ref = db.doc(`users/${uid}/follows/${id}`);
   const b = button(on ? 'Đang theo dõi' : 'Theo dõi', async () => {
-    try { on ? await ref.delete() : await ref.set({ on: true }); on = !on; b.textContent = on ? 'Đang theo dõi' : 'Theo dõi'; } catch (e) { fail(e); }
+    try { const fan = db.doc(`users/${id}/fans/${uid}`), w = db.batch();
+      if (on) { w.delete(ref); w.delete(fan); } else { w.set(ref, { on: true }); w.set(fan, { on: true }); }
+      await w.commit(); on = !on; b.textContent = on ? 'Đang theo dõi' : 'Theo dõi'; } catch (e) { fail(e); }
   });
   return b;
 }
@@ -178,17 +180,42 @@ async function feed(uid, tab = 'Gợi ý', tag = '') {
   } catch (e) { fail(e); }
 }
 async function userPage(uid, id) {
-  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>Trang cá nhân</h2></div><div class="list">Đang tải…</div>`);
-  $('#back').onclick = () => match(uid);
+  const own = id === uid;
+  show(`<div class="list page">Đang tải…</div>`);
+  if (own) nav(uid, 'Tôi');
   const box = $('.list');
   try {
-    const d = await loadPosts(uid), p = d.users.get(id);
+    if (!own) await db.doc(`users/${id}/visits/${uid}`).set({ on: true });
+    const d = await loadPosts(uid), p = (await db.doc('users/' + id).get()).data();
     if (!p) return box.textContent = 'Không tìm thấy người này.';
-    const top = el('div', 'item profile'), acts = el('div', 'row');
-    if (id !== uid) acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name), 'chip'),
-      button('Chặn', () => report(uid, { from: id, text: 'Trang cá nhân' })));
-    top.append(avatar(p), el('h2', '', p.name), el('p', '', info(p) || 'Chưa cập nhật hồ sơ'), acts);
-    box.replaceChildren(top, ...await cards(uid, d.posts.filter(q => q.data().from === id), d));
+    p.id = id;
+    const count = async path => (await db.collection(path).get()).size;
+    const stats = el('div', 'row wrap stats');
+    const stat = (n, t) => { const e = el('span', ''); e.append(el('b', '', String(n)), ' ' + t); stats.append(e); };
+    if (own) stat(d.follows.size, 'Đang theo dõi');
+    stat(await count(`users/${id}/fans`), 'Người theo dõi');
+    if (own) stat(await count(`users/${id}/visits`), 'Ghé thăm');
+    const cover = el('div', 'cover'), top = el('div', 'item'), acts = el('div', 'row wrap'), tags = el('div', 'row wrap');
+    cover.style.background = `linear-gradient(135deg, #4b3df5, ${p.color || '#c9e8ff'})`;
+    if (own) cover.append(button('⚙️ Sửa hồ sơ', () => settings(uid)));
+    else {
+      cover.append(button('← Quay lại', () => match(uid)));
+      acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name)),
+        button('Chặn', () => report(uid, { from: id, text: 'Trang cá nhân' })));
+    }
+    if (own) acts.append(button('+ Trạng thái', () => feed(uid)));
+    (p.tags || []).forEach(t => tags.append(el('span', 'pill', t)));
+    const joined = own ? new Date(auth.currentUser.metadata.creationTime) : null;
+    top.append(el('h2', '', p.name + ({ Nam: ' ♂', 'Nữ': ' ♀' }[p.gender] || '')), el('small', '', 'ID: ' + id.slice(0, 10)), acts,
+      el('div', '', p.bio || 'Chưa có lời giới thiệu.'), el('small', '', info(p)),
+      el('small', '', joined ? `📅 Đã tham gia tháng ${joined.getMonth() + 1} ${joined.getFullYear()}` : ''), tags, stats);
+    const q = await db.collection('posts').where('from', '==', id).limit(30).get();
+    const mine = q.docs.sort((a, b) => b.data().at.toMillis() - a.data().at.toMillis());
+    d.users.set(id, p);
+    const big = avatar(p);
+    big.classList.add('big-av');
+    box.replaceChildren(cover, big, top, ...await cards(uid, mine, d));
+    if (!mine.length) box.append(el('p', '', 'Chưa có bài viết.'));
   } catch (e) { fail(e); }
 }
 function login() {
@@ -269,8 +296,9 @@ async function people(uid) {
     if (!l.length) box.textContent = 'Chưa có ai ở đây.';
   } catch (e) { fail(e); }
 }
-async function me(uid) {
-  show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
+function me(uid) { userPage(uid, uid); }
+async function settings(uid) {
+  show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><input id="bio" maxlength="100" placeholder="Giới thiệu về bạn"><input id="tg" maxlength="100" placeholder="Sở thích, cách nhau bằng dấu phẩy"><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
   nav(uid, 'Tôi');
   const label = $('#nm');
   $('#save').onclick = async () => {
@@ -278,13 +306,13 @@ async function me(uid) {
     try {
       const dob = (await db.doc('private/' + uid).get()).data().dob.toDate();
       const age = Math.floor((Date.now() - dob) / (365.25 * 864e5));
-      await db.doc('users/' + uid).update({ gender, city, age });
+      await db.doc('users/' + uid).update({ gender, city, age, bio: $('#bio').value.trim(), tags: $('#tg').value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 8) });
       alert('Đã lưu.');
     } catch (e) { fail(e); }
   };
   db.doc('users/' + uid).get().then(d => {
     const g = $('#gd'), c = $('#ct');
-    if (g) { g.value = d.data().gender || ''; c.value = d.data().city || ''; }
+    if (g) { g.value = d.data().gender || ''; c.value = d.data().city || ''; $('#bio').value = d.data().bio || ''; $('#tg').value = (d.data().tags || []).join(', '); }
   }).catch(fail);
   COLORS.forEach(c => {
     const b = el('button', 'av');
