@@ -540,24 +540,163 @@ function profile(uid) {
     match(uid);
   };
 }
+// Ưa thích khi ghép (lưu trên máy)
+let prefs = { g: '', min: 18, max: 60, near: false };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem('prefs') || '{}')); } catch (e) {}
+const ageText = w => w.min + '–' + (w.max >= 60 ? '60+' : w.max);
+// p có khớp mong muốn w của người "owner" không
+function fits(p, w, owner) {
+  if (w.g && p.gender !== w.g) return false;
+  if (p.age ? p.age < w.min || (w.max < 60 && p.age > w.max) : w.min > 18 || w.max < 60) return false;
+  return !w.near || (!!p.city && p.city === owner.city);
+}
+function preferences(done = () => {}) {
+  const { over, box } = overlay(), w = { ...prefs }, genders = el('div', 'genders');
+  [['Nam', '♂ Nam'], ['Nữ', '♀ Nữ'], ['', '⇄ Cả hai']].forEach(([g, text]) => {
+    const b = button(text, () => { w.g = g; [...genders.children].forEach(x => x.classList.toggle('sel', x === b)); }, 'soft' + (w.g === g ? ' sel' : ''));
+    genders.append(b);
+  });
+  const slider = (value, label) => { const i = el('input', ''); i.type = 'range'; i.min = 18; i.max = 60; i.value = value; i.setAttribute('aria-label', label); return i; };
+  const lo = slider(w.min, 'Tuổi nhỏ nhất'), hi = slider(w.max, 'Tuổi lớn nhất'), shown = el('b', '', ageText(w)), row = el('div', 'range');
+  row.append(el('span', '', 'Độ tuổi'), shown);
+  const paint = moved => {
+    if (+lo.value > +hi.value) (moved === lo ? hi : lo).value = moved.value;
+    w.min = +lo.value; w.max = +hi.value; shown.textContent = ageText(w);
+  };
+  lo.oninput = () => paint(lo); hi.oninput = () => paint(hi);
+  const near = el('label', 'check'), tick = el('input', '');
+  tick.type = 'checkbox'; tick.checked = w.near; near.append(tick, 'Chỉ người cùng tỉnh/thành');
+  box.append(el('h2', '', 'Ưa thích'), el('p', '', 'Tôi muốn gặp gỡ…'), genders, row, lo, hi, near,
+    button('Hoàn thành', () => {
+      w.near = tick.checked; prefs = w;
+      try { localStorage.setItem('prefs', JSON.stringify(w)); } catch (e) {}
+      over.remove(); done();
+    }, ''), button('Đóng', () => over.remove(), 'soft'));
+}
+// Trực tuyến: mỗi phút báo một lần khi app đang mở
+let beat, beatFor = '';
+function goOnline(uid) {
+  if (beatFor === uid) return;
+  clearInterval(beat); beatFor = uid;
+  const ping = () => { if (!document.hidden) db.doc('online/' + uid).set({ at: now() }).catch(() => {}); };
+  ping(); beat = setInterval(ping, 60000);
+}
+const onlineIds = async () => new Set((await db.collection('online').where('at', '>', new Date(Date.now() - 150000)).limit(200).get()).docs.map(d => d.id));
+async function meetBell(uid) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">🔔 Chuông gặp gỡ</h2></div>
+  <p id="count">Đang tìm…</p><button id="pref" class="soft">⚙️ Tùy chọn kết nối</button><div class="list"></div>`);
+  $('#back').onclick = () => match(uid);
+  $('#pref').onclick = () => preferences(() => meetBell(uid));
+  const box = $('.list'), count = $('#count');
+  try {
+    const [l, on, d] = await Promise.all([others(uid), onlineIds().catch(() => new Set()), db.doc('users/' + uid).get()]);
+    const found = l.filter(p => fits(p, prefs, d.data())).sort((a, b) => on.has(b.id) - on.has(a.id));
+    count.textContent = `${found.length} người phù hợp, ${found.filter(p => on.has(p.id)).length} đang trực tuyến`;
+    box.replaceChildren(...found.map(p => {
+      const b = button('', () => userPage(uid, p.id), 'person plain'), text = el('span', 'grow');
+      text.append(el('b', '', (on.has(p.id) ? '🟢 ' : '') + p.name), el('div', 'last', [info(p), moodText(p)].filter(Boolean).join(' · ')));
+      b.append(avatar(p), text);
+      return b;
+    }));
+    if (!found.length) box.textContent = 'Chưa có ai phù hợp. Hãy mở rộng tùy chọn.';
+  } catch (e) { fail(e); }
+}
 // Ghép nhắn tin
 let lastMatch = '';
-function chooseMatch(uid) {
-  const { over, box } = overlay();
-  const pick = gender => () => { over.remove(); randomChat(uid, gender); };
-  box.append(el('b', '', 'Bạn muốn trò chuyện với ai?'), button('🎲 Bất kỳ ai', pick(''), ''),
-    button('♀ Bạn nữ', pick('Nữ'), 'soft'), button('♂ Bạn nam', pick('Nam'), 'soft'), button('Đóng', () => over.remove(), 'soft'));
+function openMatched(uid, other, name) {
+  lastMatch = other;
+  chat(uid, other, name);
+  $('.row').after(button('🎲 Ghép người khác', () => matching(uid), 'soft chip'));
 }
-async function randomChat(uid, gender) {
+async function matching(uid) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">Ghép nhắn tin</h2></div>
+  <div class="call"><div class="ring">💬</div><h2 id="who">Đang tìm người phù hợp…</h2><p id="state">0:00</p><p id="want"></p>
+  <div id="more" class="call" style="flex:0;width:100%"></div><button id="end">Hủy ghép</button></div>`);
+  const state = $('#state'), who = $('#who'), more = $('#more');
+  $('#want').textContent = [{ Nam: 'Nam', 'Nữ': 'Nữ' }[prefs.g] || 'Cả hai', ageText(prefs) + ' tuổi', prefs.near ? 'cùng tỉnh/thành' : ''].filter(Boolean).join(' · ');
+  const mine = db.doc('queue/' + uid);
+  let dead = false, off, timer, clock, ref;
+  const close = () => {
+    if (dead) return;
+    dead = true; off?.(); clearInterval(timer); clearInterval(clock);
+    ref?.delete().catch(() => {});
+  };
+  stop = close;
+  $('#back').onclick = $('#end').onclick = () => match(uid);
+  const found = (other, name) => {
+    ref = null; off?.(); clearInterval(timer); clearInterval(clock);
+    who.textContent = 'Đã ghép với ' + name + '!';
+    setTimeout(() => { if (!dead) openMatched(uid, other, name); }, 1200);
+  };
+  const started = Date.now();
   try {
-    let l = (await others(uid)).filter(p => !gender || p.gender === gender);
-    if (!l.length) return alert('Chưa có ai phù hợp để ghép.');
-    if (l.length > 1) l = l.filter(p => p.id !== lastMatch);
-    const p = l[Math.floor(Math.random() * l.length)];
-    lastMatch = p.id;
-    chat(uid, p.id, p.name);
-    $('.row').after(button('🎲 Ghép người khác', () => randomChat(uid, gender), 'soft chip'));
-  } catch (e) { fail(e); }
+    const self = (await db.doc('users/' + uid).get()).data();
+    const blocked = new Set((await db.collection(`users/${uid}/blocks`).get()).docs.map(d => d.id));
+    const want = { ...prefs };
+    const waiting = async () => {
+      const q = await db.collection('queue').where('partner', '==', '').limit(20).get();
+      const out = [];
+      for (const d of q.docs) {
+        if (d.id === uid || blocked.has(d.id) || Date.now() - (d.data().at?.toMillis() || 0) > 20000) continue;
+        const them = (await db.doc('users/' + d.id).get()).data();
+        if (them && fits(them, want, self) && fits(self, d.data().want, them)) out.push(d);
+      }
+      return out;
+    };
+    const join = async d => {
+      try {
+        await db.runTransaction(async t => {
+          const x = await t.get(d.ref);
+          if (!x.exists || x.data().partner !== '') throw new Error('busy');
+          t.update(d.ref, { partner: uid, partnerName: self.name });
+        });
+      } catch (e) { return false; }
+      if (!dead) found(d.id, d.data().name);
+      return true;
+    };
+    for (const d of await waiting()) if (dead || await join(d)) return;
+    if (dead) return;
+    ref = mine;
+    await mine.set({ name: self.name, at: now(), want, partner: '', partnerName: '' });
+    if (dead) return mine.delete();
+    let done = false, busy = false;
+    off = mine.onSnapshot(s => {
+      const x = s.exists && s.data();
+      if (!x || !x.partner || done) return;
+      done = true;
+      mine.delete().catch(() => {});
+      found(x.partner, x.partnerName);
+    }, fail);
+    const giveUp = () => {
+      close(); dead = false; stop = () => { dead = true; };
+      who.textContent = 'Chưa tìm được ai đang chờ'; state.textContent = 'Thử lại hoặc đổi tùy chọn.';
+      more.replaceChildren(button('🔄 Tìm lại', () => matching(uid), ''), button('⚙️ Đổi tùy chọn', () => preferences(() => matching(uid))),
+        button('✉️ Nhắn cho một người phù hợp', async () => {
+          const l = (await others(uid)).filter(p => p.id !== lastMatch && fits(p, want, self));
+          if (!l.length) return alert('Chưa có ai phù hợp.');
+          const p = l[Math.floor(Math.random() * l.length)];
+          openMatched(uid, p.id, p.name);
+        }));
+      $('#end').textContent = 'Về trang Ghép';
+    };
+    clock = setInterval(() => {
+      const s = Math.floor((Date.now() - started) / 1000);
+      state.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      if (s >= 60 && !done) giveUp();
+    }, 500);
+    let beats = 0;
+    timer = setInterval(async () => {
+      if (busy || done || dead) return;
+      busy = true;
+      try {
+        // Hai người cùng chờ: người có mã lớn hơn vào hàng của người kia
+        const other = (await waiting()).find(d => d.id < uid);
+        if (other && !done && !dead && await join(other)) { done = true; mine.delete().catch(() => {}); ref = null; }
+        else if (!done && !dead && ++beats % 2 === 0) await mine.update({ at: now() });
+      } catch (e) {}
+      busy = false;
+    }, 4000);
+  } catch (e) { if (!dead) { who.textContent = 'Chưa ghép được. Kiểm tra Firestore rules cho queue.'; fail(e); } }
 }
 // Ghép phòng
 async function randomRoom(uid, skip = '') {
@@ -620,11 +759,16 @@ async function voiceCall(uid) {
   };
   mute.onclick = () => { const t = stream.getAudioTracks()[0]; t.enabled = !t.enabled; mute.textContent = t.enabled ? '🎙️ Tắt mic' : '🔇 Bật mic'; };
   try {
-    const myName = (await db.doc('users/' + uid).get()).data().name;
+    const self = (await db.doc('users/' + uid).get()).data(), myName = self.name;
+    const wanted = async id => { const them = (await db.doc('users/' + id).get()).data(); return !!them && fits(them, prefs, self); };
     const blocked = new Set((await db.collection(`users/${uid}/blocks`).get()).docs.map(d => d.id));
     // Người đang chờ, còn hoạt động trong 40 giây gần đây
-    const waiting = async () => (await db.collection('calls').where('callee', '==', '').limit(20).get()).docs
-      .filter(d => d.id !== uid && !blocked.has(d.id) && Date.now() - (d.data().at?.toMillis() || 0) < 40000);
+    const waiting = async () => {
+      const l = (await db.collection('calls').where('callee', '==', '').limit(20).get()).docs
+        .filter(d => d.id !== uid && !blocked.has(d.id) && Date.now() - (d.data().at?.toMillis() || 0) < 40000);
+      const ok = await Promise.all(l.map(d => wanted(d.id)));
+      return l.filter((d, i) => ok[i]);
+    };
     const join = async d => {
       const x = d.data();
       connect();
@@ -654,12 +798,13 @@ async function voiceCall(uid) {
       await mine.set({ name: myName, offer: pc.localDescription.sdp, at: now(), callee: '', calleeName: '', answer: '' });
       if (dead) return mine.delete();
       let answered = false;
-      off = mine.onSnapshot(s => {
+      off = mine.onSnapshot(async s => {
         if (!s.exists) { if (answered) finish('Cuộc gọi đã kết thúc.'); return; }
         const x = s.data();
         if (!x.answer || answered) return;
         answered = true; clearInterval(timer);
-        if (blocked.has(x.callee)) return finish('Cuộc gọi đã kết thúc.');
+        if (blocked.has(x.callee) || !await wanted(x.callee)) return finish('Người vừa vào không khớp tùy chọn. Hãy tìm lại.');
+        if (dead) return;
         talking(x.callee, x.calleeName);
         pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(fail);
       }, fail);
@@ -699,13 +844,18 @@ function botChat(uid) {
   $('#back').onclick = () => match(uid);
 }
 async function match(uid) {
-  show(`<div class="brand">Sóng Âm</div><div class="cards">
+  show(`<div class="top"><button id="pref" class="icon" aria-label="Ưa thích">⚙️</button><div class="brand">Sóng Âm</div><button id="bell" class="icon" aria-label="Chuông gặp gỡ">🔔</button></div><div class="cards">
   <button id="go"><i>💬</i><b>Nhắn tin</b><small>Ghép ngẫu nhiên</small></button>
   <button id="call"><i>📞</i><b>Gọi điện</b><small>Ghép giọng nói</small></button>
   <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
   <button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
   watchChats(uid);
+  goOnline(uid);
+  $('#pref').onclick = () => preferences();
+  $('#bell').onclick = () => meetBell(uid);
+  const hints = [...app.querySelectorAll('.cards small')];
+  onlineIds().then(on => { const n = on.size + (on.has(uid) ? 0 : 1); hints.slice(0, 2).forEach(s => { s.textContent = '🔵 ' + n + ' trực tuyến'; s.classList.add('live'); }); }).catch(() => {});
   const status = $('#status');
   let mood = '';
   status.onclick = () => chooseMood(uid, mood, () => match(uid));
@@ -716,7 +866,7 @@ async function match(uid) {
   const box = $('.list'), go = $('#go');
   try {
     const l = await others(uid);
-    go.onclick = () => chooseMatch(uid);
+    go.onclick = () => matching(uid);
     box.replaceChildren(...l.map(p => {
       const b = el('button', 'person plain'), info = el('span', 'grow');
       info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', moodText(p) || p.city || 'Chạm để chào bạn mới'));
@@ -869,6 +1019,6 @@ function chat(uid, other, name) {
 }
 auth.onAuthStateChanged(async u => {
   photos.clear();
-  if (!u) { stopWatch(); return login(); }
+  if (!u) { clearInterval(beat); beatFor = ''; stopWatch(); return login(); }
   try { (await db.doc('users/' + u.uid).get()).exists ? match(u.uid) : profile(u.uid); } catch (e) { fail(e); }
 });

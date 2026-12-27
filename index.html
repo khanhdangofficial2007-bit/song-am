@@ -106,6 +106,15 @@ nav button{position:relative}nav button.dot::after{content:'';position:absolute;
 .call .ring{width:140px;height:140px;border-radius:50%;display:grid;place-items:center;font-size:64px;background:#ead9ff;animation:ring 1.6s infinite}
 @keyframes ring{0%{box-shadow:0 0 0 0 #7c3aed66}100%{box-shadow:0 0 0 28px #7c3aed00}}
 .call button{width:100%}
+/* ưa thích, chờ ghép */
+.top{display:flex;align-items:center;gap:8px;flex-shrink:0}.top .brand{flex:1}
+.icon{background:#fff!important;color:#7c3aed;width:50px;padding:0;font-size:22px;flex-shrink:0}
+.cards small.live{color:#0891b2}
+.genders{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.genders button{min-height:84px;border:2px solid transparent;font-size:15px}.genders button.sel{border-color:#7c3aed;color:#7c3aed}
+.range{display:flex;justify-content:space-between;color:inherit}
+.check{flex-direction:row;align-items:center;gap:10px}.check input{width:22px;height:22px;min-height:0;accent-color:#7c3aed}
+body.dark .icon{background:#1c2248!important}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
