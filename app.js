@@ -68,8 +68,46 @@ const COLORS = ['#dcd9ff', '#ffd9c2', '#c9e8ff', '#d9f2d0', '#ffc9da'];
 function avatar(p) {
   const a = el('span', 'av', ANIMALS[[...(p.id || p.name)].reduce((n, c) => n + c.charCodeAt(0), 0) % ANIMALS.length]);
   if (p.color) a.style.background = p.color;
+  if (p.id) photoOf(p.id).then(url => { if (url) { a.textContent = ''; a.style.backgroundImage = `url("${url}")`; } });
   return a;
 }
+// Ảnh đại diện: chỉ hiện cho người khác sau khi quản trị viên duyệt
+const photos = new Map();
+const isPhoto = s => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s);
+function photoOf(id) {
+  if (!photos.has(id)) photos.set(id, db.doc('photos/' + id).get()
+    .then(d => d.exists && (d.data().ok || id === auth.currentUser.uid) && isPhoto(d.data().data) ? d.data().data : null)
+    .catch(() => null));
+  return photos.get(id);
+}
+// Cắt vuông và thu nhỏ ảnh ngay trên máy trước khi tải lên
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const c = document.createElement('canvas'), s = Math.min(img.width, img.height);
+      c.width = c.height = 240;
+      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 240, 240);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('Không đọc được ảnh này.')); };
+    img.src = url;
+  });
+}
+function picker(onPick) {
+  const wrap = el('label', 'pick'), face = el('span', 'face', '📷'), input = el('input', '');
+  input.type = 'file'; input.accept = 'image/*';
+  input.onchange = async () => {
+    if (!input.files[0]) return;
+    try { const data = await shrink(input.files[0]); face.textContent = ''; face.style.backgroundImage = `url("${data}")`; await onPick(data); }
+    catch (e) { fail(e); }
+  };
+  wrap.append(face, el('span', '', 'Chọn ảnh đại diện'), input);
+  return { wrap, face };
+}
+const savePhoto = async (uid, data) => { await db.doc('photos/' + uid).set({ data, ok: false }); photos.delete(uid); };
+const PHOTO_RULE = 'Nghiêm cấm ảnh 18+. Ảnh được duyệt trước khi người khác nhìn thấy.';
 const now = () => firebase.firestore.FieldValue.serverTimestamp();
 async function report(uid, x) {
   const reason = prompt('Lý do báo cáo và chặn (ví dụ: dưới 18 tuổi, quấy rối):');
@@ -297,13 +335,31 @@ function settings(uid) {
       applyMode();
     }),
     item('Chỉnh sửa hồ sơ', () => editProfile(uid)),
-    item('Thay đổi màu đại diện', () => editProfile(uid)),
+    item('Thay đổi ảnh hoặc màu đại diện', () => editProfile(uid)),
     item('Trung tâm hỗ trợ', () => support(() => settings(uid), uid)),
     item('Hướng dẫn cộng đồng', text('Hướng dẫn cộng đồng', 'Tôn trọng nhau. Không quấy rối, không gửi nội dung nhạy cảm, không lừa đảo hay xin tiền. Chỉ dành cho người từ 18 tuổi.')),
     item('Trung tâm an toàn', text('Trung tâm an toàn', 'Không chia sẻ địa chỉ, mật khẩu, mã OTP hay thông tin ngân hàng. Không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.')),
     item('Về chúng tôi', text('Về chúng tôi', 'Sóng Âm là ứng dụng trò chuyện và kết bạn.')),
     item('Danh sách chặn', () => blockList(uid)),
     item('Đăng xuất', () => auth.signOut()));
+  // Mục duyệt ảnh chỉ hiện với quản trị viên
+  db.doc('admins/' + uid).get().then(d => { if (d.exists && box.isConnected) box.prepend(item('🛡️ Duyệt ảnh', () => review(uid))); }).catch(() => {});
+}
+async function review(uid) {
+  const box = page('Duyệt ảnh', () => settings(uid));
+  try {
+    const q = await db.collection('photos').where('ok', '==', false).limit(20).get();
+    if (q.empty) box.textContent = 'Không có ảnh chờ duyệt.';
+    for (const d of q.docs) {
+      const card = el('div', 'item'), img = el('img', 'review'), acts = el('div', 'row');
+      if (isPhoto(d.data().data)) img.src = d.data().data;
+      const done = work => () => work().then(() => { photos.delete(d.id); card.remove(); }).catch(fail);
+      acts.append(button('✅ Duyệt', done(() => d.ref.update({ ok: true })), 'soft grow'),
+        button('🚫 Xóa', done(() => d.ref.delete()), 'soft grow'));
+      card.append(img, el('small', '', 'ID: ' + d.id), acts);
+      box.append(card);
+    }
+  } catch (e) { fail(e); }
 }
 async function blockList(uid) {
   const box = page('Danh sách chặn', () => settings(uid));
@@ -391,15 +447,34 @@ function support(back, uid) {
   box.append(el('div', 'safe', '🛡️ Không chia sẻ mật khẩu, mã OTP và không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.'));
 }
 function profile(uid) {
-  show(`<h2>Tạo hồ sơ</h2><input id="nm" maxlength="16" placeholder="Biệt danh">
-  <label>Ngày sinh (phải đủ 18 tuổi)<input id="dob" type="date"></label><button id="ok">Lưu</button>`);
-  $('#ok').onclick = () => {
-    const name = $('#nm').value.trim(), dob = new Date($('#dob').value);
+  show(`<div class="hero"><h1>Tạo hồ sơ</h1><p>Một chút về bạn để bắt đầu kết bạn.</p></div>
+  <div class="sheet"><div id="pic" style="display:flex;justify-content:center"></div><p class="note"></p>
+  <input id="nm" maxlength="16" placeholder="Biệt danh">
+  <label>Ngày sinh (phải đủ 18 tuổi)<input id="dob" type="date"></label>
+  <select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select>
+  <input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)">
+  <label class="agree"><input id="ag" type="checkbox">Tôi đã đủ 18 tuổi và cam kết không đăng ảnh khiêu dâm, hở hang, bạo lực.</label>
+  <button id="ok">Hoàn tất</button><button id="out" class="plain">Đăng xuất</button></div>`);
+  let photo = null;
+  $('#pic').append(picker(data => photo = data).wrap);
+  $('.note').textContent = PHOTO_RULE;
+  $('#out').onclick = () => auth.signOut();
+  $('#ok').onclick = async () => {
+    const name = $('#nm').value.trim(), dob = new Date($('#dob').value), gender = $('#gd').value, city = $('#ct').value.trim();
     if (!name || isNaN(dob)) return alert('Nhập đủ biệt danh và ngày sinh.');
-    const batch = db.batch();
-    batch.set(db.doc('private/' + uid), { dob });
-    batch.set(db.doc('users/' + uid), { name });
-    batch.commit().then(() => match(uid)).catch(() => alert('Không tạo được. Bạn cần đủ 18 tuổi.'));
+    if (!$('#ag').checked) return alert('Bạn cần đồng ý cam kết trước khi tiếp tục.');
+    const ok = $('#ok'); ok.disabled = true;
+    try {
+      const batch = db.batch();
+      batch.set(db.doc('private/' + uid), { dob });
+      batch.set(db.doc('users/' + uid), { name });
+      await batch.commit();
+    } catch (e) { ok.disabled = false; return alert('Không tạo được. Bạn cần đủ 18 tuổi.'); }
+    try {
+      await db.doc('users/' + uid).update({ gender, city, age: Math.floor((Date.now() - dob) / (365.25 * 864e5)) });
+      if (photo) await savePhoto(uid, photo);
+    } catch (e) { alert('Đã tạo hồ sơ, nhưng chưa lưu được hết. Hãy thử lại trong mục Tôi.'); }
+    match(uid);
   };
 }
 // Bot thử nghiệm: chạy ngay trên máy, không lưu gì lên Firebase
@@ -465,6 +540,10 @@ function me(uid) { userPage(uid, uid); }
 async function editProfile(uid) {
   show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><input id="bio" maxlength="100" placeholder="Giới thiệu về bạn"><input id="tg" maxlength="100" placeholder="Sở thích, cách nhau bằng dấu phẩy"><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
   nav(uid, 'Tôi');
+  const pic = picker(async data => { await savePhoto(uid, data); alert('Đã gửi ảnh, đang chờ duyệt.'); });
+  pic.wrap.style.alignSelf = 'center';
+  $('#nm').before(pic.wrap, el('p', 'note', PHOTO_RULE));
+  photoOf(uid).then(url => { if (url) { pic.face.textContent = ''; pic.face.style.backgroundImage = `url("${url}")`; } });
   const label = $('#nm');
   $('#save').onclick = async () => {
     const gender = $('#gd').value, city = $('#ct').value.trim();
@@ -523,6 +602,7 @@ function chat(uid, other, name) {
   };
 }
 auth.onAuthStateChanged(async u => {
+  photos.clear();
   if (!u) return login();
   try { (await db.doc('users/' + u.uid).get()).exists ? match(u.uid) : profile(u.uid); } catch (e) { fail(e); }
 });
