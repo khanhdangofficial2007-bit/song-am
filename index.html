@@ -149,6 +149,24 @@ button.ware.on{border-color:#ffc95c}.ware b{font-size:13px}.ware small{font-size
 .event{background:#fff;border-radius:18px;padding:14px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;flex-shrink:0;overflow-wrap:anywhere}
 .rank{width:28px;text-align:center}
 .person.card{flex-shrink:0;padding:12px}
+/* giao diện pastel */
+body:not(.dark):not(:has(.night)){background:linear-gradient(#e3f0ff,#fbeefa 180px,#fff 340px) fixed;color:#151c3b}
+body:not(.dark) .brand{background:none;color:#151c3b}
+.cards button{border-radius:26px;min-height:130px;box-shadow:0 8px 22px #6d7cff22}
+.cards i{width:66px;height:66px;border-radius:22px;display:grid;place-items:center;background:#ffe3ef}
+.cards button:nth-child(2) i{background:#dcf8e9}.cards button:nth-child(3) i{background:#efe3ff}
+.person{border-radius:22px}.person .av{box-shadow:0 0 0 3px #fff,0 4px 12px #7c3aed26}
+nav{border-radius:26px 26px 0 0;box-shadow:0 -6px 22px #6d7cff1f}
+nav button,nav button.on{border:0}nav button.on{background:#f0eaff!important;border-radius:18px;font-weight:800}
+.ico{font-size:24px}
+#app>.row:has(>#like){margin:-16px -16px 0;padding:10px 12px;box-shadow:0 4px 14px #6d7cff1a}
+.row:has(>#like) h2{font-size:18px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+.row:has(>#like) button{min-height:40px;padding:8px 12px;font-size:14px;flex-shrink:0;background:#f1eefc;color:#4c3bbf}
+.row:has(>#like) #back{font-size:20px}
+.m{border-radius:6px 20px 20px 20px;box-shadow:0 2px 10px #6d7cff1f}
+.m.me{border-radius:20px 6px 20px 20px;background:linear-gradient(135deg,#8b5cf6,#6d5dfc)}
+body:not(.dark):not(:has(.night)) .row>#tx{background:#f1f2f8;border-radius:28px}
+#send{border-radius:28px}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
