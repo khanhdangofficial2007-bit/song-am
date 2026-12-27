@@ -115,6 +115,19 @@ nav button{position:relative}nav button.dot::after{content:'';position:absolute;
 .range{display:flex;justify-content:space-between;color:inherit}
 .check{flex-direction:row;align-items:center;gap:10px}.check input{width:22px;height:22px;min-height:0;accent-color:#7c3aed}
 body.dark .icon{background:#1c2248!important}
+/* VIP, ghé thăm */
+button.gold{background:linear-gradient(135deg,#ffe29a,#ffc95c)!important;color:#5a3200;border-radius:28px}
+button.gold small{display:block;font-weight:400;font-size:12px}
+button.adbtn{position:relative}.adbtn em{position:absolute;top:-6px;right:14px;background:#d9430f;color:#fff;border-radius:8px;padding:1px 8px;font:800 12px sans-serif}
+.unlock{display:flex;flex-direction:column;gap:10px;flex-shrink:0;padding-top:6px}.unlock:empty{display:none}
+.summary{display:flex;background:#fff1d9;border-radius:18px;padding:14px;text-align:center;flex-shrink:0}.summary[hidden]{display:none}
+.summary div{flex:1;display:flex;flex-direction:column}.summary b{font-size:28px;color:#6b3300}.summary small{color:#7a5320}
+.person .av.blur{filter:blur(5px);background:#ffd9c2}
+.vip-hero{background:linear-gradient(135deg,#2b1d4f,#5b3a8e);color:#ffe29a;border-radius:24px;padding:22px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.vip-hero b{font-size:26px}.crown{font-size:44px}
+.perks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.perk{background:#fff;border-radius:18px;padding:14px 8px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
+body.dark .perk{background:#1c2248}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>

@@ -95,16 +95,95 @@ function outOfMatches(uid) {
   };
 }
 async function vipPage(uid, back) {
-  const box = page('👑 VIP', back);
+  const box = page('VIP', back);
+  box.classList.add('help');
   box.textContent = 'Đang tải…';
   await loadVip(uid);
   if (!box.isConnected) return;
-  box.replaceChildren(
-    el('div', 'banner', vip ? 'Bạn đang là VIP đến ' + vipUntil.toLocaleDateString('vi') : 'Sóng Âm VIP'),
-    el('p', 'doc', '✅ Ghép không giới hạn'), el('p', 'doc', '✅ Lọc theo giới tính'), el('p', 'doc', '✅ Không quảng cáo'),
-    el('p', '', vip ? '' : `Miễn phí: ${FREE_MATCHES} lượt ghép mỗi ngày, hôm nay còn ${matchesLeft(uid)}. Gói VIP sắp mở bán.`),
-    el('small', '', 'Mã tài khoản: ' + uid),
+  const hero = el('div', 'vip-hero');
+  hero.append(el('span', 'crown', '👑'), el('b', '', 'Sóng Âm VIP'),
+    el('span', '', vip ? 'Bạn là VIP đến ' + vipUntil.toLocaleDateString('vi') : `Hôm nay còn ${matchesLeft(uid)} lượt ghép miễn phí`));
+  const perks = el('div', 'perks');
+  [['👀', 'Xem ai ghé thăm', 'Mở toàn bộ khách'], ['💞', 'Ghép không giới hạn', 'Không lo hết lượt'],
+    ['⚧', 'Lọc giới tính', 'Gặp đúng người'], ['🚫', 'Không quảng cáo', 'Trò chuyện liền mạch']].forEach(([i, t, d]) => {
+    const c = el('div', 'perk');
+    c.append(el('span', 'ico', i), el('b', '', t), el('small', '', d));
+    perks.append(c);
+  });
+  const buy = button(vip ? 'Đang sử dụng VIP' : 'Nâng cấp VIP (sắp mở bán)', () => alert('Gói VIP sắp mở bán.'), 'gold');
+  buy.disabled = vip;
+  box.replaceChildren(hero, perks, buy, el('small', '', 'Mã tài khoản: ' + uid),
     button('Sao chép mã', () => navigator.clipboard.writeText(uid).then(() => alert('Đã sao chép.')).catch(fail)));
+}
+// ===== Ai đã xem bạn =====
+function recordVisit(uid, id) {
+  const data = { on: true, at: now(), n: firebase.firestore.FieldValue.increment(1) };
+  db.doc(`users/${id}/visits/${uid}`).set(data, { merge: true }).catch(() => {});
+  db.doc(`users/${uid}/visited/${id}`).set(data, { merge: true }).catch(() => {});
+}
+// Khách đã mở khóa bằng quảng cáo trong hôm nay
+function unlocked(uid) {
+  try {
+    const x = JSON.parse(localStorage.getItem('seen_' + uid));
+    if (x.day === new Date().toDateString()) return x.ids;
+  } catch (e) {}
+  return [];
+}
+const ago = d => {
+  if (!d) return 'Trước đây';
+  const m = Math.floor((Date.now() - d) / 60000);
+  return m < 1 ? 'Bây giờ' : m < 60 ? m + ' phút trước' : m < 1440 ? Math.floor(m / 60) + ' giờ trước' : Math.floor(m / 1440) + ' ngày trước';
+};
+async function visitors(uid, tab = 'visits') {
+  show(`<div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center">Ghé thăm</h2></div>
+  <div class="row tabs"></div><div class="summary" hidden></div><div class="list">Đang tải…</div><div class="unlock"></div>`);
+  $('#back').onclick = () => me(uid);
+  [['visits', 'Ai đã xem tôi'], ['visited', 'Tôi đã xem ai']].forEach(([id, t]) => $('.tabs').append(button(t, () => visitors(uid, id), 'tab grow' + (id === tab ? ' on' : ''))));
+  const box = $('.list'), sum = $('.summary'), foot = $('.unlock'), mine = tab === 'visits';
+  try {
+    const [q, b, on] = await Promise.all([db.collection(`users/${uid}/${tab}`).limit(200).get(), db.collection(`users/${uid}/blocks`).get(),
+      onlineIds().catch(() => new Set()), loadVip(uid)]);
+    const blocked = new Set(b.docs.map(d => d.id)), open = new Set(unlocked(uid));
+    const all = q.docs.filter(d => !blocked.has(d.id)).map(d => ({ id: d.id, at: d.data().at?.toDate(), n: d.data().n || 1 }))
+      .sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 50);
+    const people = await Promise.all(all.map(async v => ({ ...v, ...(await db.doc('users/' + v.id).get()).data() })));
+    if (!box.isConnected) return;
+    const list = people.filter(p => p.name);
+    const hidden = p => mine && !vip && !open.has(p.id);
+    if (mine) {
+      const today = new Date().toDateString();
+      const stat = (n, t) => { const e = el('div', ''); e.append(el('b', '', String(n)), el('small', '', t)); return e; };
+      sum.append(stat(list.filter(p => p.at?.toDateString() === today).length, 'Khách hôm nay'), stat(list.length, 'Khách gần đây'));
+      sum.hidden = false;
+    }
+    box.replaceChildren(...list.map(p => {
+      const lock = hidden(p), text = el('span', 'grow');
+      const row = button('', () => lock ? alert('Xem quảng cáo hoặc nâng cấp VIP để mở khóa.') : userPage(uid, p.id), 'person plain');
+      const who = { Nam: 'Anh ấy', 'Nữ': 'Cô ấy' }[p.gender] || 'Một người';
+      const pic = lock ? el('span', 'av blur', '🙂') : avatar(p);
+      text.append(el('b', '', (lock ? who + ' đã ghé thăm bạn' : p.name) + ({ Nam: ' ♂', 'Nữ': ' ♀' }[p.gender] || '')),
+        el('div', 'last', (on.has(p.id) ? '🟢 ' : '') + ago(p.at)));
+      row.append(pic, text, el('small', '', p.n + ' lần'));
+      return row;
+    }));
+    if (!list.length) box.textContent = mine ? 'Chưa có ai ghé thăm.' : 'Bạn chưa xem trang của ai.';
+    const locked = list.filter(hidden);
+    if (!locked.length) return;
+    const ad = button('🎬 Mở khóa 3 khách ghé thăm', async () => {
+      ad.disabled = true;
+      if (await watchAd()) {
+        const ids = unlocked(uid).concat(locked.slice(0, 3).map(p => p.id));
+        try { localStorage.setItem('seen_' + uid, JSON.stringify({ day: new Date().toDateString(), ids })); } catch (e) {}
+        if (ad.isConnected) return visitors(uid);
+      }
+      ad.disabled = false;
+    }, 'adbtn');
+    ad.append(el('em', '', 'AD'));
+    const up = button('👑 Nâng cấp lên VIP', () => vipPage(uid, () => visitors(uid)), 'gold');
+    up.append(el('small', '', 'Mở khóa tất cả khách ghé thăm'));
+    if (AdMob) foot.append(ad);
+    foot.append(up);
+  } catch (e) { if (box.isConnected) box.textContent = 'Chưa tải được. Hãy kiểm tra mạng và Firestore rules.'; fail(e); }
 }
 async function others(uid) {
   const [u, b] = await Promise.all([db.collection('users').limit(50).get(), db.collection(`users/${uid}/blocks`).get()]);
@@ -428,7 +507,7 @@ async function userPage(uid, id) {
   if (own) nav(uid, 'Tôi');
   const box = $('.list');
   try {
-    if (!own) await db.doc(`users/${id}/visits/${uid}`).set({ on: true });
+    if (!own) recordVisit(uid, id);
     const d = await loadPosts(uid), p = (await db.doc('users/' + id).get()).data();
     if (!p) return box.textContent = 'Không tìm thấy người này.';
     p.id = id;
@@ -437,10 +516,14 @@ async function userPage(uid, id) {
     const stat = (n, t) => { const e = el('span', ''); e.append(el('b', '', String(n)), ' ' + t); stats.append(e); };
     if (own) stat(d.follows.size, 'Đang theo dõi');
     stat(await count(`users/${id}/fans`), 'Người theo dõi');
-    if (own) stat(await count(`users/${id}/visits`), 'Ghé thăm');
+    if (own) {
+      stat(await count(`users/${id}/visits`), 'Ghé thăm ›');
+      const e = stats.lastChild;
+      e.setAttribute('role', 'button'); e.tabIndex = 0; e.onclick = () => visitors(uid);
+    }
     const cover = el('div', 'cover'), top = el('div', 'item'), acts = el('div', 'row wrap'), tags = el('div', 'row wrap');
     cover.style.background = `linear-gradient(135deg, #7c3aed, ${p.color || '#c9e8ff'})`;
-    if (own) cover.append(button('⚙️ Cài đặt', () => settings(uid)));
+    if (own) cover.append(button('👑 VIP', () => vipPage(uid, () => me(uid)), 'gold chip'), button('👀 Ghé thăm', () => visitors(uid)), button('⚙️ Cài đặt', () => settings(uid)));
     else {
       const back = button('← Quay lại', () => match(uid));
       back.id = 'back';
