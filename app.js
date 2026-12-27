@@ -376,13 +376,400 @@ async function board(uid, ref, newest) {
 }
 const composer = hint => `<div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="${hint}"><button id="send">Gửi</button></div>`;
 const ROOMS = [['chill', 'Trò chuyện vui', '🎉'], ['music', 'Âm nhạc', '🎵'], ['talk', 'Tâm sự tối nay', '🌙']];
+// ===== Kim cương, khung avatar, quà =====
+const FRAMES = [['gold', 'Khung Nắng Vàng', 200, '✨'], ['rose', 'Khung Hoa Đào', 300, '🌸'], ['ocean', 'Khung Đại Dương', 500, '🐚'], ['galaxy', 'Khung Ngân Hà', 1000, '🪐']];
+const GIFTS = [['hoa', 'Hoa hồng', 10, '🌹'], ['gau', 'Gấu bông', 99, '🧸'], ['nhan', 'Nhẫn', 199, '💍'], ['vuongmien', 'Vương miện', 999, '👑'], ['tenlua', 'Tên lửa', 1999, '🚀']];
+const DIAMOND_PER_AD = 10, DIAMOND_ADS = 5;
+const walletRef = uid => db.doc('wallet/' + uid);
+async function wallet(uid) {
+  let d = await walletRef(uid).get();
+  if (!d.exists) {
+    await walletRef(uid).set({ bal: 0, spent: 0, ads: 0, at: now(), items: [], frame: '', lastGift: '' });
+    d = await walletRef(uid).get();
+  }
+  return d.data();
+}
+const utcDay = d => d.toISOString().slice(0, 10);
+async function earnDiamonds(uid) {
+  if (!await watchAd()) return;
+  try {
+    await db.runTransaction(async t => {
+      const w = (await t.get(walletRef(uid))).data();
+      const ads = w.at && utcDay(w.at.toDate()) === utcDay(new Date()) ? w.ads + 1 : 1;
+      if (ads > DIAMOND_ADS) throw new Error('Hôm nay bạn đã nhận đủ kim cương từ quảng cáo.');
+      t.update(walletRef(uid), { bal: w.bal + DIAMOND_PER_AD, ads, at: now() });
+    });
+    alert('Bạn nhận được ' + DIAMOND_PER_AD + ' 💎');
+  } catch (e) { fail(e); }
+}
+async function shop(uid, back = () => match(uid), tab = 'frames') {
+  show(`<div class="night"></div><div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center">Cửa hàng</h2></div>
+  <div class="row tabs"></div><div class="list"><div class="grid3">Đang tải…</div></div><div class="row wallet"></div>`);
+  $('#back').onclick = back;
+  [['frames', '🖼️ Khung avatar'], ['gifts', '🎁 Quà tặng']].forEach(([id, t]) => $('.tabs').append(button(t, () => shop(uid, back, id), 'tab grow' + (id === tab ? ' on' : ''))));
+  const grid = $('.grid3'), bar = $('.wallet');
+  try {
+    const w = await wallet(uid);
+    if (!grid.isConnected) return;
+    const again = () => { if (grid.isConnected) shop(uid, back, tab); };
+    grid.replaceChildren(...(tab === 'frames' ? FRAMES : GIFTS).map(([id, name, price, icon]) => {
+      const owned = w.items.includes(id), used = w.frame === id;
+      const card = button('', async () => {
+        if (tab === 'gifts') return alert('Vào phòng chat rồi bấm 🎁 để tặng quà.');
+        try {
+          if (owned) await walletRef(uid).update({ frame: used ? '' : id });
+          else {
+            if (w.bal < price) return alert('Bạn chưa đủ kim cương.');
+            if (!confirm(`Mua ${name} với ${price} 💎?`)) return;
+            await db.runTransaction(async t => {
+              const x = (await t.get(walletRef(uid))).data();
+              if (x.items.includes(id)) return;
+              if (x.bal < price) throw new Error('Bạn chưa đủ kim cương.');
+              t.update(walletRef(uid), { bal: x.bal - price, items: [...x.items, id] });
+            });
+          }
+          again();
+        } catch (e) { fail(e); }
+      }, 'ware' + (used ? ' on' : ''));
+      card.append(el('span', tab === 'frames' ? 'preview f-' + id : 'preview', icon), el('b', '', name),
+        el('small', '', used ? 'Đang dùng' : owned ? 'Chạm để dùng' : '💎 ' + price));
+      return card;
+    }));
+    const earn = button(`🎬 +${DIAMOND_PER_AD} 💎`, async () => { earn.disabled = true; await earnDiamonds(uid); again(); }, 'adbtn grow');
+    earn.append(el('em', '', 'AD'));
+    bar.append(el('b', 'grow', '💎 ' + w.bal));
+    if (AdMob) bar.append(earn);
+    bar.append(button('Nạp', () => alert('Nạp kim cương sắp mở bán. Mã tài khoản của bạn: ' + uid), 'gold chip'));
+  } catch (e) { grid.textContent = 'Chưa tải được cửa hàng.'; fail(e); }
+}
+async function sendGift(uid, to, toName, id, room) {
+  const price = GIFTS.find(g => g[0] === id)[2];
+  const name = (await db.doc('users/' + uid).get()).data().name;
+  await wallet(uid);
+  const gift = db.collection('gifts').doc();
+  await db.runTransaction(async t => {
+    const w = (await t.get(walletRef(uid))).data();
+    if (w.bal < price) throw new Error('Bạn chưa đủ kim cương.');
+    t.set(gift, { from: uid, name, to, toName, gift: id, price, room, at: now() });
+    t.update(walletRef(uid), { bal: w.bal - price, spent: w.spent + price, lastGift: gift.id });
+  });
+}
+// ===== Phòng chat có mic =====
+const SEATS = 10;
 function openRoom(uid, id, title) {
-  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="flag" class="soft">Báo cáo</button></div>${composer('Nói gì với cả phòng')}`);
+  show(`<div class="night"></div><div class="row"><button id="back" class="soft" aria-label="Rời phòng">←</button><div class="grow"><h2></h2><small id="count"></small></div><button id="flag" class="soft">Báo cáo</button></div>
+  <div class="seats"></div><div id="giftnote" class="giftnote" hidden></div><div class="list"></div>
+  <div class="row"><button id="mic" class="soft" aria-label="Tắt hoặc bật mic" hidden>🎙️</button><input id="tx" class="grow" maxlength="500" placeholder="Nói gì với cả phòng"><button id="send">Gửi</button><button id="gift" class="soft" aria-label="Tặng quà">🎁</button></div>`);
   $('h2').textContent = title;
   $('#back').onclick = () => rooms(uid);
   if (id === uid || ROOMS.some(r => r[0] === id)) $('#flag').remove();
   else $('#flag').onclick = () => report(uid, { from: id, text: 'Phòng: ' + title });
-  board(uid, db.collection(`rooms/${id}/messages`));
+  const root = db.doc('rooms/' + id), seatsBox = $('.seats'), log = $('.list'), tx = $('#tx'), send = $('#send'), mic = $('#mic');
+  let dead = false, seats = {}, peers = new Set(), mine = null, stream = null, taking = false, me_ = {}, blocked = new Set();
+  const links = new Map(), offs = [], timers = [];
+  const alive = (at, ms) => !at || Date.now() - at.toMillis() < ms;
+  const closeLink = key => {
+    const l = links.get(key);
+    if (!l) return;
+    links.delete(key); l.pc.close(); l.audio.remove();
+  };
+  const newLink = (key, k) => {
+    closeLink(key);
+    const pc = new RTCPeerConnection(ICE), audio = el('audio', '');
+    audio.autoplay = true; document.body.append(audio);
+    stream?.getTracks().forEach(t => pc.addTrack(t, stream));
+    pc.ontrack = e => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+    const l = { pc, audio, k };
+    links.set(key, l);
+    return l;
+  };
+  // Người đang ngồi ghế là người phát tiếng; chỉ một bên gửi lời mời kết nối
+  const sync = () => {
+    if (dead) return;
+    const speaking = new Set(Object.values(seats).map(s => s.uid));
+    const want = new Map();
+    peers.forEach(p => {
+      if (p === uid || blocked.has(p)) return;
+      const a = !!mine, b = speaking.has(p);
+      if (a && (!b || uid < p)) want.set(p, b ? 'both' : 'one');
+    });
+    [...links.keys()].filter(k => k.startsWith('out:')).forEach(key => {
+      const p = key.slice(4);
+      if (want.get(p) !== links.get(key).mode) { closeLink(key); root.collection('signals').doc(uid + '_' + p).delete().catch(() => {}); }
+    });
+    want.forEach(async (mode, p) => {
+      if (links.has('out:' + p)) return;
+      const k = Math.random().toString(36).slice(2), l = newLink('out:' + p, k);
+      l.mode = mode;
+      try {
+        await l.pc.setLocalDescription(await l.pc.createOffer());
+        await gathered(l.pc);
+        if (links.get('out:' + p) !== l) return;
+        await root.collection('signals').doc(uid + '_' + p).set({ from: uid, to: p, k, offer: l.pc.localDescription.sdp, answer: '' });
+      } catch (e) {}
+    });
+  };
+  const leaveSeat = async () => {
+    const n = mine;
+    if (n === null) return;
+    mine = null; mic.hidden = true;
+    stream?.getTracks().forEach(t => t.stop()); stream = null;
+    [...links.keys()].forEach(closeLink);
+    await root.collection('seats').doc(n).delete().catch(() => {});
+    sync();
+  };
+  const seatData = muted => ({ uid, name: me_.name, frame: me_.frame || '', muted, at: now() });
+  const takeSeat = async n => {
+    if (mine !== null || taking || !me_.name) return;
+    taking = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (dead) throw new Error('left');
+      await root.collection('seats').doc(n).set(seatData(false));
+      if (dead) { root.collection('seats').doc(n).delete().catch(() => {}); throw new Error('left'); }
+      mine = n; mic.hidden = false; mic.textContent = '🎙️';
+      [...links.keys()].forEach(closeLink);
+      sync(); drawSeats();
+    } catch (e) {
+      stream?.getTracks().forEach(t => t.stop()); stream = null;
+      if (!dead) alert('Chưa lên mic được. Hãy cấp quyền micro hoặc chọn ghế khác.');
+    }
+    taking = false;
+  };
+  const drawSeats = () => seatsBox.replaceChildren(...Array.from({ length: SEATS }, (_, i) => {
+    const n = String(i), s = seats[n];
+    const b = button('', () => {
+      if (!s) return takeSeat(n);
+      if (s.uid === uid) { if (confirm('Xuống mic?')) leaveSeat(); return; }
+      if (id === uid && confirm(`Mời ${s.name} xuống mic?`)) return root.collection('seats').doc(n).delete().catch(fail);
+      if (confirm(`Xem trang của ${s.name}? Bạn sẽ rời phòng.`)) userPage(uid, s.uid);
+    }, 'seat');
+    const face = s ? avatar({ id: s.uid, name: s.name }) : el('span', 'av', '🛋️');
+    if (s?.frame) face.classList.add('f-' + s.frame);
+    b.append(face, el('small', '', s ? (s.muted ? '🔇 ' : '') + s.name : 'Lên mic'));
+    return b;
+  }));
+  mic.onclick = async () => {
+    const track = stream?.getAudioTracks()[0];
+    if (!track) return;
+    track.enabled = !track.enabled; mic.textContent = track.enabled ? '🎙️' : '🔇';
+    root.collection('seats').doc(mine).set(seatData(!track.enabled)).catch(fail);
+  };
+  const post = () => {
+    const text = tx.value.trim(); if (!text || !me_.name || repeated(root.path + '/messages', text)) return;
+    tx.value = '';
+    root.collection('messages').add({ from: uid, name: me_.name, text, at: now() }).catch(e => { tx.value = text; fail(e); });
+  };
+  send.onclick = post;
+  tx.onkeydown = e => { if (e.key === 'Enter') post(); };
+  $('#gift').onclick = () => {
+    const people = new Map(Object.values(seats).filter(s => s.uid !== uid).map(s => [s.uid, s.name]));
+    if (!people.size) return alert('Chưa có ai trên mic để tặng.');
+    const { over, box } = overlay(), who = el('select', ''), grid = el('div', 'grid3');
+    people.forEach((name, v) => { const o = el('option', '', name); o.value = v; who.append(o); });
+    GIFTS.forEach(([g, name, price, icon]) => {
+      const c = button('', async () => {
+        const to = who.value;
+        over.remove();
+        try { await sendGift(uid, to, people.get(to), g, id); } catch (e) { fail(e); }
+      }, 'ware');
+      c.append(el('span', 'preview', icon), el('b', '', name), el('small', '', '💎 ' + price));
+      grid.append(c);
+    });
+    box.append(el('b', '', 'Tặng quà cho'), who, grid, button('💎 Cửa hàng và nhận kim cương', () => { over.remove(); shop(uid, () => openRoom(uid, id, title)); }, 'gold chip'),
+      button('Đóng', () => over.remove(), 'soft'));
+  };
+  stop = () => {
+    leaveSeat();
+    dead = true;
+    offs.forEach(off => off()); timers.forEach(clearInterval);
+    [...links.keys()].forEach(closeLink);
+    root.collection('peers').doc(uid).delete().catch(() => {});
+  };
+  drawSeats();
+  (async () => {
+    try {
+      const [u, b, w] = await Promise.all([db.doc('users/' + uid).get(), db.collection(`users/${uid}/blocks`).get(), wallet(uid).catch(() => ({}))]);
+      if (dead) return;
+      me_ = { name: u.data().name, frame: w.frame };
+      blocked = new Set(b.docs.map(d => d.id));
+      const ping = () => root.collection('peers').doc(uid).set({ at: now() }).catch(() => {});
+      await ping();
+      if (dead) return root.collection('peers').doc(uid).delete();
+      offs.push(root.collection('seats').onSnapshot(s => {
+        seats = {};
+        s.docs.forEach(d => { if (alive(d.data().at, 90000)) seats[d.id] = d.data(); });
+        if (mine !== null && seats[mine]?.uid !== uid) leaveSeat();
+        drawSeats(); sync();
+      }, fail));
+      offs.push(root.collection('peers').onSnapshot(s => {
+        peers = new Set(s.docs.filter(d => alive(d.data().at, 75000)).map(d => d.id));
+        $('#count') && ($('#count').textContent = peers.size + ' người trong phòng');
+        [...links.keys()].forEach(k => {
+          const p = k.slice(k.indexOf(':') + 1);
+          if (peers.has(p)) return;
+          closeLink(k);
+          if (k.startsWith('out:')) root.collection('signals').doc(uid + '_' + p).delete().catch(() => {});
+        });
+        sync();
+      }, fail));
+      // Trả lời lời mời của người đang nói
+      offs.push(root.collection('signals').where('to', '==', uid).onSnapshot(s => {
+        const from = new Set();
+        s.docs.forEach(async d => {
+          const x = d.data(), key = 'in:' + x.from;
+          from.add(key);
+          if (blocked.has(x.from) || links.get(key)?.k === x.k) return;
+          const l = newLink(key, x.k);
+          try {
+            await l.pc.setRemoteDescription({ type: 'offer', sdp: x.offer });
+            await l.pc.setLocalDescription(await l.pc.createAnswer());
+            await gathered(l.pc);
+            if (links.get(key) === l) await d.ref.update({ answer: l.pc.localDescription.sdp });
+          } catch (e) {}
+        });
+        [...links.keys()].forEach(k => { if (k.startsWith('in:') && !from.has(k)) closeLink(k); });
+      }, fail));
+      offs.push(root.collection('signals').where('from', '==', uid).onSnapshot(s => s.docs.forEach(d => {
+        const x = d.data(), l = links.get('out:' + x.to);
+        if (l && x.answer && l.k === x.k && l.pc.signalingState === 'have-local-offer')
+          l.pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(() => {});
+      }), fail));
+      offs.push(root.collection('messages').orderBy('at').limitToLast(50).onSnapshot(s => {
+        log.replaceChildren(...s.docs.map(d => d.data()).filter(x => !blocked.has(x.from)).map(x => {
+          const c = el('div', 'm');
+          c.append(el('b', '', x.name), el('div', '', x.text));
+          if (x.from !== uid) c.append(button('Báo cáo', () => report(uid, x), 'soft small'));
+          return c;
+        }));
+        log.scrollTop = log.scrollHeight;
+      }, fail));
+      const opened = Date.now();
+      offs.push(db.collection('gifts').where('at', '>', new Date(opened - 60000)).onSnapshot(s => {
+        const last = s.docs.map(d => d.data()).filter(x => x.room === id).sort((a, b) => (b.at?.toMillis() || Date.now()) - (a.at?.toMillis() || Date.now()))[0];
+        if (!last) return;
+        const note = $('#giftnote');
+        if (!note) return;
+        const g = GIFTS.find(g => g[0] === last.gift);
+        note.hidden = false; note.textContent = `${g?.[3] || '🎁'} ${last.name} tặng ${g?.[1] || 'quà'} cho ${last.toName}`;
+      }, () => {}));
+      timers.push(setInterval(() => {
+        ping();
+        if (mine !== null) root.collection('seats').doc(mine).set(seatData(!stream?.getAudioTracks()[0]?.enabled)).catch(() => {});
+      }, 30000));
+    } catch (e) { if (!dead) fail(e); }
+  })();
+}
+// ===== Bảng quà =====
+async function giftRank(uid, side = 'from', period = 'today') {
+  show(`<div class="night"></div><div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center">🏆 Bảng quà</h2></div>
+  <div class="row tabs"></div><div class="row when"></div><div class="list">Đang tải…</div>`);
+  $('#back').onclick = () => match(uid);
+  [['from', 'Gửi quà'], ['to', 'Nhận quà']].forEach(([v, t]) => $('.tabs').append(button(t, () => giftRank(uid, v, period), 'tab grow' + (v === side ? ' on' : ''))));
+  [['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['week', 'Tuần này']].forEach(([v, t]) => $('.when').append(button(t, () => giftRank(uid, side, v), 'tab grow' + (v === period ? ' on' : ''))));
+  const box = $('.list');
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const from = new Date(today), end = new Date(today.getTime() + 864e5);
+  if (period === 'yesterday') { from.setDate(from.getDate() - 1); end.setTime(today.getTime()); }
+  if (period === 'week') from.setDate(from.getDate() - (from.getDay() + 6) % 7);
+  try {
+    const q = await db.collection('gifts').where('at', '>=', from).where('at', '<', end).limit(1000).get();
+    const sum = new Map();
+    q.docs.forEach(d => {
+      const x = d.data(), k = x[side], p = sum.get(k) || { id: k, name: side === 'from' ? x.name : x.toName, total: 0 };
+      p.total += x.price; sum.set(k, p);
+    });
+    const top = [...sum.values()].sort((a, b) => b.total - a.total).slice(0, 50);
+    box.replaceChildren(...top.map((p, i) => {
+      const b = button('', () => userPage(uid, p.id), 'person card');
+      b.append(el('b', 'rank', ['🥇', '🥈', '🥉'][i] || String(i + 1)), avatar(p), el('b', 'grow', p.name), el('span', '', '💎 ' + p.total));
+      return b;
+    }));
+    if (!top.length) box.textContent = 'Chưa có quà nào.';
+  } catch (e) { box.textContent = 'Chưa tải được.'; fail(e); }
+}
+// ===== Sự kiện =====
+async function events(uid, tab = 'hot') {
+  show(`<div class="night"></div><div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center">Sự kiện</h2></div>
+  <div class="row tabs"></div><div class="list">Đang tải…</div><button id="add">＋ Tổ chức sự kiện</button>`);
+  $('#back').onclick = () => match(uid);
+  [['mine', 'Của tôi'], ['hot', '🔥 Nóng'], ['new', 'Mới']].forEach(([v, t]) => $('.tabs').append(button(t, () => events(uid, v), 'tab grow' + (v === tab ? ' on' : ''))));
+  $('#add').onclick = () => newEvent(uid);
+  const box = $('.list');
+  try {
+    const [q, b] = await Promise.all([db.collection('events').where('when', '>', new Date()).limit(30).get(), db.collection(`users/${uid}/blocks`).get()]);
+    const blocked = new Set(b.docs.map(d => d.id));
+    const list = await Promise.all(q.docs.filter(d => !blocked.has(d.data().by)).map(async d => {
+      const m = await d.ref.collection('members').limit(1000).get();
+      return { ...d.data(), ref: d.ref, count: m.size, joined: m.docs.some(x => x.id === uid) };
+    }));
+    const shown = list.filter(e => tab !== 'mine' || e.by === uid || e.joined)
+      .sort((x, y) => tab === 'hot' ? y.count - x.count : tab === 'new' ? (y.at?.toMillis() || 0) - (x.at?.toMillis() || 0) : x.when.toMillis() - y.when.toMillis());
+    box.replaceChildren(...shown.map(e => {
+      const card = el('div', 'event'), join = button(e.joined ? 'Đã đăng ký' : 'Đăng ký', async () => {
+        try {
+          const m = e.ref.collection('members').doc(uid);
+          e.joined ? await m.delete() : await m.set({ on: true });
+          events(uid, tab);
+        } catch (x) { fail(x); }
+      }, 'gold chip');
+      card.append(el('small', '', e.name + ' · 🕒 ' + e.when.toDate().toLocaleString('vi', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
+        el('b', '', e.title), el('div', '', e.desc), el('small', '', e.count + ' người đăng ký'), join);
+      if (e.by !== uid) card.append(button('Báo cáo', () => report(uid, { from: e.by, text: 'Sự kiện: ' + e.title }), 'soft small'));
+      return card;
+    }));
+    if (!shown.length) box.textContent = 'Chưa có sự kiện nào.';
+  } catch (e) { box.textContent = 'Chưa tải được.'; fail(e); }
+}
+function newEvent(uid) {
+  const { over, box } = overlay();
+  const input = (hint, max, type = 'text') => { const i = el('input', ''); i.placeholder = hint; i.maxLength = max; i.type = type; i.setAttribute('aria-label', hint); return i; };
+  const title = input('Tên sự kiện', 40), desc = input('Mô tả', 100), when = input('Thời gian', 30, 'datetime-local');
+  const ok = button('Tạo sự kiện', async () => {
+    const at = new Date(when.value);
+    if (!title.value.trim() || !(at > new Date())) return alert('Nhập tên và chọn thời gian trong tương lai.');
+    ok.disabled = true;
+    try {
+      const name = (await db.doc('users/' + uid).get()).data().name;
+      await db.collection('events').add({ by: uid, name, title: title.value.trim(), desc: desc.value.trim(), when: at, at: now() });
+      over.remove(); events(uid, 'new');
+    } catch (e) { ok.disabled = false; fail(e); }
+  }, '');
+  box.append(el('h2', '', 'Tổ chức sự kiện'), title, desc, when, ok, button('Đóng', () => over.remove(), 'soft'));
+}
+// ===== Gia tộc =====
+async function clans(uid, tab = 'hot') {
+  show(`<div class="night"></div><div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center">🛡️ Gia tộc</h2></div>
+  <div id="my" class="event">Đang tải…</div><div class="row tabs"></div><div class="list"></div>`);
+  $('#back').onclick = () => match(uid);
+  [['hot', 'Hot'], ['new', 'Mới']].forEach(([v, t]) => $('.tabs').append(button(t, () => clans(uid, v), 'tab grow' + (v === tab ? ' on' : ''))));
+  const my = $('#my'), box = $('.list'), mine = db.doc('clanOf/' + uid);
+  try {
+    const [q, c] = await Promise.all([db.collection('clans').limit(30).get(), mine.get()]);
+    const list = await Promise.all(q.docs.map(async d => ({ id: d.id, ...d.data(), count: (await db.collection('clanOf').where('clan', '==', d.id).limit(1000).get()).size })));
+    if (!my.isConnected) return;
+    const joined = c.exists ? list.find(x => x.id === c.data().clan) : null;
+    const join = async id => { try { await mine.set({ clan: id }); clans(uid, tab); } catch (e) { fail(e); } };
+    const create = button('Tạo một gia tộc', async () => {
+      const name = (prompt('Tên gia tộc:') || '').trim().slice(0, 20);
+      if (!name) return;
+      const motto = (prompt('Khẩu hiệu:') || '').trim().slice(0, 80);
+      try { await db.doc('clans/' + uid).set({ name, motto, at: now() }); await join(uid); } catch (e) { fail(e); }
+    }, '');
+    if (c.exists) my.replaceChildren(el('b', '', 'Gia tộc của bạn: ' + (joined?.name || '…')),
+      button('Rời gia tộc', () => mine.delete().then(() => clans(uid, tab)).catch(fail), 'soft chip'));
+    else if (list.some(x => x.id === uid)) my.replaceChildren(el('small', '', 'Bạn đã rời gia tộc của mình. Chạm "Vào" để quay lại.'));
+    else my.replaceChildren(el('small', '', 'Bạn chưa có gia tộc'), create);
+    list.sort((x, y) => tab === 'hot' ? y.count - x.count : (y.at?.toMillis() || 0) - (x.at?.toMillis() || 0));
+    box.replaceChildren(...list.map(x => {
+      const row = el('div', 'person card'), text = el('span', 'grow');
+      text.append(el('b', '', x.name), el('div', 'last', x.motto), el('small', '', '👥 ' + x.count + ' thành viên'));
+      row.append(el('span', 'av', '🛡️'), text);
+      if (joined?.id !== x.id) row.append(button('Vào', () => join(x.id)));
+      return row;
+    }));
+    if (!list.length) box.textContent = 'Hiện tại chưa có gia tộc.';
+  } catch (e) { box.textContent = 'Chưa tải được.'; fail(e); }
 }
 const TAGS = ['Kết bạn', 'Cảm xúc', 'Âm nhạc', 'Giải trí'];
 async function rooms(uid, tab = 'Tất cả') {
@@ -1079,10 +1466,15 @@ async function match(uid) {
   <button id="go"><i>💬</i><b>Nhắn tin</b><small>Ghép ngẫu nhiên</small></button>
   <button id="call"><i>📞</i><b>Gọi điện</b><small>Ghép giọng nói</small></button>
   <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
-  <button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
+  <div class="quick"></div><button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
   watchChats(uid);
   goOnline(uid);
+  [['🛍️', 'Cửa hàng', () => shop(uid)], ['🎉', 'Sự kiện', () => events(uid)], ['🛡️', 'Gia tộc', () => clans(uid)], ['🏆', 'Bảng quà', () => giftRank(uid)]].forEach(([i, t, go]) => {
+    const b = button('', go, 'soft quickbtn');
+    b.append(el('span', 'ico', i), el('small', '', t));
+    $('.quick').append(b);
+  });
   loadVip(uid);
   $('#pref').onclick = () => preferences();
   $('#bell').onclick = () => meetBell(uid);

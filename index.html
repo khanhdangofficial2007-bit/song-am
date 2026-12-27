@@ -128,6 +128,27 @@ button.adbtn{position:relative}.adbtn em{position:absolute;top:-6px;right:14px;b
 .perks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .perk{background:#fff;border-radius:18px;padding:14px 8px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}
 body.dark .perk{background:#1c2248}
+/* phòng mic, cửa hàng, sự kiện */
+.quick{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;flex-shrink:0}
+button.quickbtn{display:flex;flex-direction:column;align-items:center;padding:6px 0}.quickbtn small{font-size:12px}
+#app:has(>.night) :is(.card,.event,.m:not(.me),input,select,button.soft,.ware){background:#2b2a31;color:#eee}
+#app:has(>.night) :is(small,.last,.tab){color:#bbb}#app:has(>.night) .tab.on{color:#c4b5fd;border-color:#c4b5fd}
+#app:has(>.night) button.plain{color:#eee}
+.seats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 2px;flex-shrink:0}
+#app:has(>.night) button.seat,button.seat{background:none;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
+.seat .av{width:52px;height:52px;font-size:26px;background:#3b3a42}.seat small{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#ddd}
+.giftnote{background:linear-gradient(90deg,#7c3aed,#db2777);color:#fff;border-radius:18px;padding:8px 14px;flex-shrink:0}.giftnote[hidden]{display:none}
+.seats~.row button{padding:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex-shrink:0}
+button.ware{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;background:#fff;color:#1a2250;border:2px solid transparent}
+button.ware.on{border-color:#ffc95c}.ware b{font-size:13px}.ware small{font-size:12px;font-weight:400}
+.preview{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;font-size:30px}
+.f-gold{box-shadow:0 0 0 3px #ffc53d,0 0 12px #ffc53d}.f-rose{box-shadow:0 0 0 3px #ff85b3,0 0 12px #ff85b3}
+.f-ocean{box-shadow:0 0 0 3px #38bdf8,0 0 12px #38bdf8}.f-galaxy{box-shadow:0 0 0 3px #a78bfa,0 0 0 6px #ec4899,0 0 16px #a78bfa}
+.wallet{flex-shrink:0;font-size:18px}
+.event{background:#fff;border-radius:18px;padding:14px;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;flex-shrink:0;overflow-wrap:anywhere}
+.rank{width:28px;text-align:center}
+.person.card{flex-shrink:0;padding:12px}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
