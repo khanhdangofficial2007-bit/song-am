@@ -158,11 +158,12 @@ function moodGrid(now, pick) {
   });
   return grid;
 }
-function chooseMood(uid, now) {
+function chooseMood(uid, now, done = () => me(uid)) {
   const { over, box } = overlay();
   box.append(el('b', '', 'Hôm nay bạn thấy thế nào?'), moodGrid(now, async mood => {
-    try { await db.doc('users/' + uid).update({ mood }); over.remove(); me(uid); } catch (e) { fail(e); }
-  }), button('Đóng', () => over.remove(), 'soft'));
+    try { await db.doc('users/' + uid).update({ mood }); over.remove(); done(); } catch (e) { fail(e); }
+  }), button('✍️ Viết trạng thái lên bảng tin', async () => { over.remove(); await feed(uid, 'Mới nhất'); $('#write')?.click(); }, ''),
+    button('Đóng', () => over.remove(), 'soft'));
 }
 const savePhoto = async (uid, data) => { await db.doc('photos/' + uid).set({ data, ok: false }); photos.delete(uid); };
 const PHOTO_RULE = 'Nghiêm cấm ảnh 18+. Ảnh được duyệt trước khi người khác nhìn thấy.';
@@ -539,6 +540,148 @@ function profile(uid) {
     match(uid);
   };
 }
+// Ghép nhắn tin
+let lastMatch = '';
+function chooseMatch(uid) {
+  const { over, box } = overlay();
+  const pick = gender => () => { over.remove(); randomChat(uid, gender); };
+  box.append(el('b', '', 'Bạn muốn trò chuyện với ai?'), button('🎲 Bất kỳ ai', pick(''), ''),
+    button('♀ Bạn nữ', pick('Nữ'), 'soft'), button('♂ Bạn nam', pick('Nam'), 'soft'), button('Đóng', () => over.remove(), 'soft'));
+}
+async function randomChat(uid, gender) {
+  try {
+    let l = (await others(uid)).filter(p => !gender || p.gender === gender);
+    if (!l.length) return alert('Chưa có ai phù hợp để ghép.');
+    if (l.length > 1) l = l.filter(p => p.id !== lastMatch);
+    const p = l[Math.floor(Math.random() * l.length)];
+    lastMatch = p.id;
+    chat(uid, p.id, p.name);
+    $('.row').after(button('🎲 Ghép người khác', () => randomChat(uid, gender), 'soft chip'));
+  } catch (e) { fail(e); }
+}
+// Ghép phòng
+async function randomRoom(uid, skip = '') {
+  try {
+    const [q, b] = await Promise.all([db.collection('rooms').limit(50).get(), db.collection(`users/${uid}/blocks`).get()]);
+    const blocked = new Set(b.docs.map(d => d.id));
+    const all = [...ROOMS.map(([id, name]) => ({ id, name })), ...q.docs.map(d => ({ id: d.id, name: d.data().name }))]
+      .filter(r => r.id !== skip && !blocked.has(r.id));
+    const r = all[Math.floor(Math.random() * all.length)];
+    openRoom(uid, r.id, r.name);
+    $('.row').after(button('🎲 Đổi phòng khác', () => randomRoom(uid, r.id), 'soft chip'));
+  } catch (e) { fail(e); }
+}
+// Gọi thoại 1-1: âm thanh đi thẳng giữa hai máy (WebRTC), Firestore chỉ để ghép đôi
+const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
+// Chờ gom đủ địa chỉ kết nối rồi mới gửi đi một lần
+const gathered = pc => new Promise(ok => {
+  if (pc.iceGatheringState === 'complete') return ok();
+  pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && ok());
+  setTimeout(ok, 3000);
+});
+async function voiceCall(uid) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">Gọi thoại</h2></div>
+  <div class="call"><div class="ring">📞</div><h2 id="who">Đang tìm người…</h2><p id="state">Hãy giữ lịch sự. Người từ 18 tuổi trở lên.</p>
+  <audio id="sound" autoplay></audio><button id="mute" class="soft" hidden>🎙️ Tắt mic</button><div id="more" class="call" style="flex:0;width:100%"></div><button id="end">Kết thúc</button></div>`);
+  const who = $('#who'), state = $('#state'), sound = $('#sound'), mute = $('#mute'), more = $('#more'), end = $('#end');
+  const mine = db.doc('calls/' + uid);
+  let dead = false, stream, pc, off, timer, clock, ref;
+  const close = () => {
+    if (dead) return;
+    dead = true; off?.(); clearInterval(timer); clearInterval(clock);
+    stream?.getTracks().forEach(t => t.stop()); pc?.close();
+    ref?.delete().catch(() => {});
+  };
+  stop = close;
+  const finish = text => { close(); state.textContent = text; mute.hidden = true; end.textContent = 'Gọi người khác'; end.onclick = () => voiceCall(uid); };
+  $('#back').onclick = () => match(uid);
+  end.onclick = () => match(uid);
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) { return finish('Không dùng được micro. Hãy cấp quyền micro cho ứng dụng.'); }
+  if (dead) return stream.getTracks().forEach(t => t.stop());
+  const connect = () => {
+    pc?.close();
+    pc = new RTCPeerConnection(ICE);
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+    pc.ontrack = e => { sound.srcObject = e.streams[0]; sound.play().catch(() => {}); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected' && !clock) {
+        const from = Date.now();
+        clock = setInterval(() => { const s = Math.floor((Date.now() - from) / 1000); state.textContent = 'Đang nói chuyện ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }, 500);
+      }
+      if (pc.connectionState === 'failed') finish('Mạng của hai bên không kết nối được với nhau.');
+    };
+  };
+  const talking = (other, name) => {
+    who.textContent = name; mute.hidden = false; state.textContent = 'Đang kết nối…';
+    more.replaceChildren(button('💬 Nhắn tin', () => chat(uid, other, name)),
+      button('Báo cáo và chặn', () => report(uid, { from: other, text: 'Cuộc gọi' })));
+  };
+  mute.onclick = () => { const t = stream.getAudioTracks()[0]; t.enabled = !t.enabled; mute.textContent = t.enabled ? '🎙️ Tắt mic' : '🔇 Bật mic'; };
+  try {
+    const myName = (await db.doc('users/' + uid).get()).data().name;
+    const blocked = new Set((await db.collection(`users/${uid}/blocks`).get()).docs.map(d => d.id));
+    // Người đang chờ, còn hoạt động trong 40 giây gần đây
+    const waiting = async () => (await db.collection('calls').where('callee', '==', '').limit(20).get()).docs
+      .filter(d => d.id !== uid && !blocked.has(d.id) && Date.now() - (d.data().at?.toMillis() || 0) < 40000);
+    const join = async d => {
+      const x = d.data();
+      connect();
+      await pc.setRemoteDescription({ type: 'offer', sdp: x.offer });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      if (dead) return false;
+      try {
+        await db.runTransaction(async t => {
+          const now = await t.get(d.ref);
+          if (!now.exists || now.data().callee !== '') throw new Error('busy');
+          t.update(d.ref, { callee: uid, calleeName: myName, answer: pc.localDescription.sdp });
+        });
+      } catch (e) { if (e.message === 'busy') return false; throw e; }
+      ref = d.ref;
+      if (dead) { ref.delete().catch(() => {}); return true; }
+      talking(d.id, x.name);
+      off = ref.onSnapshot(s => { if (!s.exists) finish('Cuộc gọi đã kết thúc.'); }, fail);
+      return true;
+    };
+    const host = async () => {
+      connect();
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc);
+      if (dead) return;
+      ref = mine;
+      await mine.set({ name: myName, offer: pc.localDescription.sdp, at: now(), callee: '', calleeName: '', answer: '' });
+      if (dead) return mine.delete();
+      let answered = false;
+      off = mine.onSnapshot(s => {
+        if (!s.exists) { if (answered) finish('Cuộc gọi đã kết thúc.'); return; }
+        const x = s.data();
+        if (!x.answer || answered) return;
+        answered = true; clearInterval(timer);
+        if (blocked.has(x.callee)) return finish('Cuộc gọi đã kết thúc.');
+        talking(x.callee, x.calleeName);
+        pc.setRemoteDescription({ type: 'answer', sdp: x.answer }).catch(fail);
+      }, fail);
+      let busy = false;
+      timer = setInterval(async () => {
+        if (busy || answered || dead) return;
+        busy = true;
+        try {
+          // Hai người cùng chờ: người có mã lớn hơn chuyển sang cuộc của người kia
+          const other = (await waiting()).find(d => d.id < uid);
+          if (other && !answered && !dead) {
+            clearInterval(timer); off(); await mine.delete(); ref = null;
+            if (!await join(other)) await host();
+          } else if (!answered && !dead) await mine.update({ at: now() });
+        } catch (e) {}
+        busy = false;
+      }, 6000);
+    };
+    for (const d of await waiting()) if (dead || await join(d)) return;
+    if (!dead) await host();
+  } catch (e) { if (!dead) { finish('Chưa gọi được. Kiểm tra Firestore rules cho calls.'); fail(e); } }
+}
 // Bot thử nghiệm: chạy ngay trên máy, không lưu gì lên Firebase
 function botChat(uid) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>🤖 Bot thử nghiệm</h2></div>${composer('Nhắn thử cho bot')}`);
@@ -558,22 +701,22 @@ function botChat(uid) {
 async function match(uid) {
   show(`<div class="brand">Sóng Âm</div><div class="cards">
   <button id="go"><i>💬</i><b>Nhắn tin</b><small>Ghép ngẫu nhiên</small></button>
-  <button disabled><i>📞</i><b>Gọi điện</b><small>Sắp có</small></button>
+  <button id="call"><i>📞</i><b>Gọi điện</b><small>Ghép giọng nói</small></button>
   <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
   <button id="bot" class="soft">🤖 Thử với bot</button><div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
   watchChats(uid);
-  $('#status').onclick = () => feed(uid);
+  const status = $('#status');
+  let mood = '';
+  status.onclick = () => chooseMood(uid, mood, () => match(uid));
+  db.doc('users/' + uid).get().then(d => { mood = d.data()?.mood || ''; if (mood) status.textContent = moodText({ mood }); }).catch(() => {});
+  $('#call').onclick = () => voiceCall(uid);
   $('#bot').onclick = () => botChat(uid);
-  $('#room').onclick = () => openRoom(uid, ...ROOMS[Math.floor(Math.random() * ROOMS.length)]);
+  $('#room').onclick = () => randomRoom(uid);
   const box = $('.list'), go = $('#go');
   try {
     const l = await others(uid);
-    go.onclick = () => {
-      if (!l.length) return alert('Chưa có ai để ghép.');
-      const p = l[Math.floor(Math.random() * l.length)];
-      chat(uid, p.id, p.name);
-    };
+    go.onclick = () => chooseMatch(uid);
     box.replaceChildren(...l.map(p => {
       const b = el('button', 'person plain'), info = el('span', 'grow');
       info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', moodText(p) || p.city || 'Chạm để chào bạn mới'));
