@@ -8,8 +8,9 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); e.classN
 
 function nav(uid, active) {
   const n = el('nav', '');
-  [['Ghép', match], ['Phòng', rooms], ['Bảng tin', feed], ['Chat', inbox], ['Tôi', me]].forEach(([t, go]) => {
-    const b = el('button', t === active ? '' : 'soft', t);
+  [['Ghép', match, '💞'], ['Phòng', rooms, '🎙️'], ['Bảng tin', feed, '📰'], ['Chat', inbox, '💬'], ['Tôi', me, '👤']].forEach(([t, go, icon]) => {
+    const b = el('button', t === active ? 'on' : '');
+    b.append(el('span', 'ico', icon), el('span', '', t));
     b.onclick = () => go(uid); n.append(b);
   });
   app.append(n);
@@ -17,7 +18,7 @@ function nav(uid, active) {
 async function others(uid) {
   const [u, b] = await Promise.all([db.collection('users').limit(50).get(), db.collection(`users/${uid}/blocks`).get()]);
   const blocked = new Set(b.docs.map(d => d.id));
-  return u.docs.filter(d => d.id !== uid && !blocked.has(d.id)).map(d => ({ id: d.id, name: d.data().name, color: d.data().color }));
+  return u.docs.filter(d => d.id !== uid && !blocked.has(d.id)).map(d => ({ id: d.id, name: d.data().name, color: d.data().color, gender: d.data().gender, age: d.data().age, city: d.data().city }));
 }
 async function inbox(uid) {
   show(`<h2>Tin nhắn</h2><button id="all" class="soft">Tìm người mới</button><div class="list">Đang tải…</div>`);
@@ -40,9 +41,10 @@ async function inbox(uid) {
     if (!l.length) box.textContent = 'Chưa có tin nhắn. Hãy ghép đôi để bắt đầu.';
   } catch (e) { fail(e); }
 }
+const ANIMALS = ['🐱', '🐼', '🐰', '🐸', '🐬', '🦊', '🐨', '🐯'];
 const COLORS = ['#dcd9ff', '#ffd9c2', '#c9e8ff', '#d9f2d0', '#ffc9da'];
 function avatar(p) {
-  const a = el('span', 'av', Array.from(p.name)[0]);
+  const a = el('span', 'av', ANIMALS[[...(p.id || p.name)].reduce((n, c) => n + c.charCodeAt(0), 0) % ANIMALS.length]);
   if (p.color) a.style.background = p.color;
   return a;
 }
@@ -85,15 +87,17 @@ async function board(uid, ref, newest) {
   } catch (e) { fail(e); }
 }
 const composer = hint => `<div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="${hint}"><button id="send">Gửi</button></div>`;
+const ROOMS = [['chill', 'Trò chuyện vui', '🎉'], ['music', 'Âm nhạc', '🎵'], ['talk', 'Tâm sự tối nay', '🌙']];
+function openRoom(uid, id, title) {
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>${title}</h2></div>${composer('Nói gì với cả phòng')}`);
+  $('#back').onclick = () => rooms(uid);
+  board(uid, db.collection(`rooms/${id}/messages`));
+}
 function rooms(uid) {
   show(`<h2>Phòng chat</h2>`);
-  [['chill', 'Trò chuyện vui'], ['music', 'Âm nhạc'], ['talk', 'Tâm sự tối nay']].forEach(([id, t]) => {
-    const b = el('button', 'room', t);
-    b.onclick = () => {
-      show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>${t}</h2></div>${composer('Nói gì với cả phòng')}`);
-      $('#back').onclick = () => rooms(uid);
-      board(uid, db.collection(`rooms/${id}/messages`));
-    };
+  ROOMS.forEach(([id, title, icon]) => {
+    const b = el('button', 'room', icon + ' ' + title);
+    b.onclick = () => openRoom(uid, id, title);
     app.append(b);
   });
   nav(uid, 'Phòng');
@@ -122,18 +126,32 @@ function profile(uid) {
     batch.commit().then(() => match(uid)).catch(() => alert('Không tạo được. Bạn cần đủ 18 tuổi.'));
   };
 }
-function match(uid) {
-  show(`<h2>Hôm nay trò chuyện nhé</h2><button id="go" class="big">Ghép ngẫu nhiên</button>
-  <p>Luôn lịch sự. Bạn có thể báo cáo và chặn bất cứ lúc nào.</p>`);
+async function match(uid) {
+  show(`<div class="brand">Sóng Âm</div><div class="cards">
+  <button id="go"><i>💬</i><b>Nhắn tin</b><small>Ghép ngẫu nhiên</small></button>
+  <button disabled><i>📞</i><b>Gọi điện</b><small>Sắp có</small></button>
+  <button id="room"><i>🎤</i><b>Ghép phòng</b><small>Vào ngẫu nhiên</small></button></div>
+  <div class="list">Đang tải…</div><button id="status">+ Trạng thái</button>`);
   nav(uid, 'Ghép');
-  $('#go').onclick = async () => {
-    try {
-      const l = await others(uid);
+  $('#status').onclick = () => feed(uid);
+  $('#room').onclick = () => openRoom(uid, ...ROOMS[Math.floor(Math.random() * ROOMS.length)]);
+  const box = $('.list'), go = $('#go');
+  try {
+    const l = await others(uid);
+    go.onclick = () => {
       if (!l.length) return alert('Chưa có ai để ghép.');
       const p = l[Math.floor(Math.random() * l.length)];
       chat(uid, p.id, p.name);
-    } catch (e) { fail(e); }
-  };
+    };
+    box.replaceChildren(...l.map(p => {
+      const b = el('button', 'person plain'), info = el('span', 'grow');
+      info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', p.city || 'Chạm để chào bạn mới'));
+      b.append(avatar(p), info);
+      b.onclick = () => chat(uid, p.id, p.name);
+      return b;
+    }));
+    if (!l.length) box.textContent = 'Chưa có ai ở đây.';
+  } catch (e) { fail(e); }
 }
 async function people(uid) {
   show(`<h2>Mọi người</h2><div class="list">Đang tải…</div>`);
@@ -151,9 +169,22 @@ async function people(uid) {
   } catch (e) { fail(e); }
 }
 async function me(uid) {
-  show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
+  show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
   nav(uid, 'Tôi');
   const label = $('#nm');
+  $('#save').onclick = async () => {
+    const gender = $('#gd').value, city = $('#ct').value.trim();
+    try {
+      const dob = (await db.doc('private/' + uid).get()).data().dob.toDate();
+      const age = Math.floor((Date.now() - dob) / (365.25 * 864e5));
+      await db.doc('users/' + uid).update({ gender, city, age });
+      alert('Đã lưu.');
+    } catch (e) { fail(e); }
+  };
+  db.doc('users/' + uid).get().then(d => {
+    const g = $('#gd'), c = $('#ct');
+    if (g) { g.value = d.data().gender || ''; c.value = d.data().city || ''; }
+  }).catch(fail);
   COLORS.forEach(c => {
     const b = el('button', 'av');
     b.style.background = c; b.setAttribute('aria-label', 'Chọn màu ' + c);
