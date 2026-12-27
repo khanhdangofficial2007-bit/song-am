@@ -16,6 +16,11 @@ jobs:
       - run: cp config.js index.html app.js song-am/www/
       - run: npm install && npm install @capacitor/app@$(node -p "require('./node_modules/@capacitor/core/package.json').version.split('.')[0]") && npx cap add android && npx cap sync
         working-directory: song-am
+      - name: Them quyen micro
+        run: |
+          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>\n    <application#' app/src/main/AndroidManifest.xml
+          grep RECORD_AUDIO app/src/main/AndroidManifest.xml
+        working-directory: song-am/android
       - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: song-am/android
       - uses: actions/upload-artifact@v4
