@@ -197,7 +197,7 @@ async function userPage(uid, id) {
     if (own) stat(await count(`users/${id}/visits`), 'Ghé thăm');
     const cover = el('div', 'cover'), top = el('div', 'item'), acts = el('div', 'row wrap'), tags = el('div', 'row wrap');
     cover.style.background = `linear-gradient(135deg, #4b3df5, ${p.color || '#c9e8ff'})`;
-    if (own) cover.append(button('⚙️ Sửa hồ sơ', () => settings(uid)));
+    if (own) cover.append(button('⚙️ Cài đặt', () => settings(uid)));
     else {
       cover.append(button('← Quay lại', () => match(uid)));
       acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name)),
@@ -216,6 +216,49 @@ async function userPage(uid, id) {
     big.classList.add('big-av');
     box.replaceChildren(cover, big, top, ...await cards(uid, mine, d));
     if (!mine.length) box.append(el('p', '', 'Chưa có bài viết.'));
+  } catch (e) { fail(e); }
+}
+function applyMode() {
+  try { document.body.classList.toggle('dark', localStorage.getItem('dark') === '1'); } catch (e) {}
+}
+applyMode();
+function page(title, back) {
+  show(`<div class="row"><button class="plain" id="back" aria-label="Quay lại">←</button><h2 class="grow center"></h2></div><div class="list menu"></div>`);
+  $('h2').textContent = title;
+  $('#back').onclick = back;
+  return $('.list');
+}
+const item = (text, fn) => button(text + '  ›', fn, 'menu-item');
+function settings(uid) {
+  const box = page('Cài đặt', () => me(uid));
+  const text = (title, body) => () => {
+    const b = page(title, () => settings(uid));
+    b.append(el('p', 'doc', body));
+  };
+  box.append(
+    item('Chuyển đổi chế độ sáng / tối', () => {
+      try { localStorage.setItem('dark', document.body.classList.contains('dark') ? '0' : '1'); } catch (e) {}
+      applyMode();
+    }),
+    item('Chỉnh sửa hồ sơ', () => editProfile(uid)),
+    item('Thay đổi màu đại diện', () => editProfile(uid)),
+    item('Trung tâm hỗ trợ', text('Trung tâm hỗ trợ', 'Ghép: tìm bạn mới. Phòng: trò chuyện nhóm. Bảng tin: đăng trạng thái. Gặp người xấu, hãy bấm Báo cáo.')),
+    item('Hướng dẫn cộng đồng', text('Hướng dẫn cộng đồng', 'Tôn trọng nhau. Không quấy rối, không gửi nội dung nhạy cảm, không lừa đảo hay xin tiền. Chỉ dành cho người từ 18 tuổi.')),
+    item('Trung tâm an toàn', text('Trung tâm an toàn', 'Không chia sẻ địa chỉ, mật khẩu, mã OTP hay thông tin ngân hàng. Không chuyển tiền cho người mới quen. Nếu đang gặp nguy hiểm, gọi 113.')),
+    item('Về chúng tôi', text('Về chúng tôi', 'Sóng Âm là ứng dụng trò chuyện và kết bạn.')),
+    item('Danh sách chặn', () => blockList(uid)),
+    item('Đăng xuất', () => auth.signOut()));
+}
+async function blockList(uid) {
+  const box = page('Danh sách chặn', () => settings(uid));
+  try {
+    const q = await db.collection(`users/${uid}/blocks`).get();
+    if (q.empty) box.textContent = 'Bạn chưa chặn ai.';
+    for (const d of q.docs) {
+      const u = (await db.doc('users/' + d.id).get()).data();
+      const b = item(`${u ? u.name : 'Người dùng'} (bỏ chặn)`, () => d.ref.delete().then(() => blockList(uid)).catch(fail));
+      box.append(b);
+    }
   } catch (e) { fail(e); }
 }
 function login() {
@@ -297,7 +340,7 @@ async function people(uid) {
   } catch (e) { fail(e); }
 }
 function me(uid) { userPage(uid, uid); }
-async function settings(uid) {
+async function editProfile(uid) {
   show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><input id="bio" maxlength="100" placeholder="Giới thiệu về bạn"><input id="tg" maxlength="100" placeholder="Sở thích, cách nhau bằng dấu phẩy"><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
   nav(uid, 'Tôi');
   const label = $('#nm');
