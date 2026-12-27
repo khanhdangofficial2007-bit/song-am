@@ -14,7 +14,7 @@ jobs:
           java-version: 17
       - run: unzip song-am-app.zip
       - run: cp config.js index.html app.js song-am/www/
-      - run: npm install && npx cap add android && npx cap sync
+      - run: npm install && npm install @capacitor/app@$(node -p "require('./node_modules/@capacitor/core/package.json').version.split('.')[0]") && npx cap add android && npx cap sync
         working-directory: song-am
       - run: chmod +x gradlew && ./gradlew assembleDebug
         working-directory: song-am/android
