@@ -88,6 +88,16 @@ label.agree{flex-direction:row;align-items:flex-start;gap:10px}.agree input{min-
 #app:has(>.hero)>.sheet select{background:#f3effc}
 body.dark #app:has(>.hero)>.sheet select{background:#1c2248}
 .review{width:100%;max-width:240px;border-radius:18px;align-self:center}
+/* sửa ảnh, cảm xúc */
+.over{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:9}
+.box{background:#fff;width:100%;max-width:420px;border-radius:28px 28px 0 0;padding:20px;display:flex;flex-direction:column;gap:12px;max-height:100%;overflow:auto}
+.box canvas{width:240px;height:240px;flex-shrink:0;border-radius:50%;align-self:center;touch-action:none;background:#eee}
+.box input[type=range]{padding:0;min-height:36px;accent-color:#7c3aed}
+.box button.soft{border:1px solid #ddd3f5}
+.moods{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex-shrink:0}.moods button{font-size:14px;padding:8px;border:2px solid transparent}
+.moods button.sel{border-color:#7c3aed}
+.form{gap:10px}.form>*{flex-shrink:0}.form select{min-height:50px}
+body.dark .box{background:#171c3d}
 </style></head>
 <body><div id="app">Đang tải…</div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>

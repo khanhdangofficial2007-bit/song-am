@@ -18,7 +18,7 @@ function nav(uid, active) {
 async function others(uid) {
   const [u, b] = await Promise.all([db.collection('users').limit(50).get(), db.collection(`users/${uid}/blocks`).get()]);
   const blocked = new Set(b.docs.map(d => d.id));
-  return u.docs.filter(d => d.id !== uid && !blocked.has(d.id)).map(d => ({ id: d.id, name: d.data().name, color: d.data().color, gender: d.data().gender, age: d.data().age, city: d.data().city }));
+  return u.docs.filter(d => d.id !== uid && !blocked.has(d.id)).map(d => ({ id: d.id, name: d.data().name, color: d.data().color, gender: d.data().gender, age: d.data().age, city: d.data().city, mood: d.data().mood }));
 }
 const lastSent = new Map();
 // Chặn gửi lại đúng nội dung đó vào cùng một nơi trong 10 giây
@@ -80,18 +80,47 @@ function photoOf(id) {
     .catch(() => null));
   return photos.get(id);
 }
-// Cắt vuông và thu nhỏ ảnh ngay trên máy trước khi tải lên
-function shrink(file) {
+function overlay() {
+  const over = el('div', 'over'), box = el('div', 'box');
+  over.append(box); document.body.append(over);
+  return { over, box };
+}
+// Kéo, phóng to, xoay ảnh ngay trên máy; trả về null nếu bấm Hủy
+function editPhoto(file) {
   return new Promise((ok, no) => {
     const img = new Image(), url = URL.createObjectURL(file);
-    img.onload = () => {
-      const c = document.createElement('canvas'), s = Math.min(img.width, img.height);
-      c.width = c.height = 240;
-      c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 240, 240);
-      URL.revokeObjectURL(url);
-      ok(c.toDataURL('image/jpeg', 0.8));
-    };
     img.onerror = () => { URL.revokeObjectURL(url); no(new Error('Không đọc được ảnh này.')); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const { over, box } = overlay(), c = el('canvas', ''), g = c.getContext('2d'), zoom = el('input', '');
+      c.width = c.height = 240;
+      zoom.type = 'range'; zoom.min = 1; zoom.max = 4; zoom.step = 0.01; zoom.value = 1; zoom.setAttribute('aria-label', 'Phóng to');
+      let turn = 0, x = 0, y = 0, last = null;
+      const draw = () => {
+        const k = 240 / Math.min(img.width, img.height) * zoom.value;
+        const w = (turn % 2 ? img.height : img.width) * k, h = (turn % 2 ? img.width : img.height) * k;
+        const mx = (w - 240) / 2, my = (h - 240) / 2;
+        x = Math.max(-mx, Math.min(mx, x)); y = Math.max(-my, Math.min(my, y));
+        g.fillStyle = '#fff'; g.fillRect(0, 0, 240, 240);
+        g.save(); g.translate(120 + x, 120 + y); g.rotate(turn * Math.PI / 2);
+        g.drawImage(img, -img.width * k / 2, -img.height * k / 2, img.width * k, img.height * k);
+        g.restore();
+      };
+      c.onpointerdown = e => { last = e; c.setPointerCapture(e.pointerId); };
+      c.onpointermove = e => {
+        if (!last) return;
+        const r = 240 / c.clientWidth;
+        x += (e.clientX - last.clientX) * r; y += (e.clientY - last.clientY) * r; last = e; draw();
+      };
+      c.onpointerup = c.onpointercancel = () => last = null;
+      zoom.oninput = draw;
+      const close = data => { over.remove(); ok(data); };
+      box.append(el('b', '', 'Chỉnh ảnh: kéo để di chuyển'), c, zoom,
+        button('↻ Xoay ảnh', () => { turn = (turn + 1) % 4; x = y = 0; draw(); }, 'soft'),
+        button('Dùng ảnh này', () => close(c.toDataURL('image/jpeg', 0.8)), ''),
+        button('Hủy', () => close(null), 'soft'));
+      draw();
+    };
     img.src = url;
   });
 }
@@ -99,12 +128,39 @@ function picker(onPick) {
   const wrap = el('label', 'pick'), face = el('span', 'face', '📷'), input = el('input', '');
   input.type = 'file'; input.accept = 'image/*';
   input.onchange = async () => {
-    if (!input.files[0]) return;
-    try { const data = await shrink(input.files[0]); face.textContent = ''; face.style.backgroundImage = `url("${data}")`; await onPick(data); }
-    catch (e) { fail(e); }
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const data = await editPhoto(file);
+      if (!data) return;
+      await onPick(data);
+      face.textContent = ''; face.style.backgroundImage = `url("${data}")`;
+    } catch (e) { fail(e); }
   };
   wrap.append(face, el('span', '', 'Chọn ảnh đại diện'), input);
   return { wrap, face };
+}
+// Mã cảm xúc phải khớp với Firestore rules
+const MOODS = [['', 'Không đặt'], ['vui', '😄 Đang vui'], ['buon', '😢 Hơi buồn'], ['yeudoi', '🥰 Yêu đời'], ['chill', '😌 Thư giãn'],
+  ['met', '😴 Mệt mỏi'], ['buc', '😤 Bực bội'], ['tamsu', '🥺 Cần tâm sự']];
+const moodText = p => p.mood ? (MOODS.find(m => m[0] === p.mood) || ['', ''])[1] : '';
+function moodGrid(now, pick) {
+  const grid = el('div', 'moods');
+  MOODS.forEach(([id, text]) => {
+    const b = button(text, () => {
+      [...grid.children].forEach(x => x.classList.toggle('sel', x === b));
+      pick(id);
+    }, 'soft' + (id === now ? ' sel' : ''));
+    grid.append(b);
+  });
+  return grid;
+}
+function chooseMood(uid, now) {
+  const { over, box } = overlay();
+  box.append(el('b', '', 'Hôm nay bạn thấy thế nào?'), moodGrid(now, async mood => {
+    try { await db.doc('users/' + uid).update({ mood }); over.remove(); me(uid); } catch (e) { fail(e); }
+  }), button('Đóng', () => over.remove(), 'soft'));
 }
 const savePhoto = async (uid, data) => { await db.doc('photos/' + uid).set({ data, ok: false }); photos.delete(uid); };
 const PHOTO_RULE = 'Nghiêm cấm ảnh 18+. Ảnh được duyệt trước khi người khác nhìn thấy.';
@@ -228,7 +284,7 @@ async function postCard(uid, x, id, p, follows) {
     $('#back').onclick = () => feed(uid);
     board(uid, db.collection(`posts/${id}/comments`));
   }), button('↗ Sao chép', () => navigator.clipboard.writeText(x.text).then(() => alert('Đã sao chép.')).catch(fail)));
-  card.append(head, el('small', '', info(p)), el('div', '', x.text), acts);
+  card.append(head, el('small', '', [info(p), moodText(p)].filter(Boolean).join(' · ')), el('div', '', x.text), acts);
   return card;
 }
 async function loadPosts(uid) {
@@ -297,10 +353,11 @@ async function userPage(uid, id) {
       acts.append(followButton(uid, id, d.follows.has(id)), button('Nhắn tin', () => chat(uid, id, p.name)),
         button('Chặn', () => report(uid, { from: id, text: 'Trang cá nhân' })));
     }
-    if (own) acts.append(button('+ Trạng thái', () => feed(uid)));
+    if (own) acts.append(button('✏️ Sửa hồ sơ', () => editProfile(uid)), button(moodText(p) || '😊 Cảm xúc', () => chooseMood(uid, p.mood || '')),
+      button('+ Trạng thái', () => feed(uid)));
     (p.tags || []).forEach(t => tags.append(el('span', 'pill', t)));
     const joined = own ? new Date(auth.currentUser.metadata.creationTime) : null;
-    top.append(el('h2', '', p.name + ({ Nam: ' ♂', 'Nữ': ' ♀' }[p.gender] || '')), el('small', '', 'ID: ' + id.slice(0, 10)), acts,
+    top.append(el('h2', '', p.name + ({ Nam: ' ♂', 'Nữ': ' ♀' }[p.gender] || '')), el('small', '', 'ID: ' + id.slice(0, 10)), el('div', '', own || !p.mood ? '' : moodText(p)), acts,
       el('div', '', p.bio || 'Chưa có lời giới thiệu.'), el('small', '', info(p)),
       el('small', '', joined ? `📅 Đã tham gia tháng ${joined.getMonth() + 1} ${joined.getFullYear()}` : ''), tags, stats);
     const q = await db.collection('posts').where('from', '==', id).limit(30).get();
@@ -308,6 +365,7 @@ async function userPage(uid, id) {
     d.users.set(id, p);
     const big = avatar(p);
     big.classList.add('big-av');
+    if (own) { big.setAttribute('role', 'button'); big.setAttribute('aria-label', 'Đổi ảnh đại diện'); big.onclick = () => editProfile(uid); }
     box.replaceChildren(cover, big, top, ...await cards(uid, mine, d));
     if (!mine.length) box.append(el('p', '', 'Chưa có bài viết.'));
   } catch (e) { fail(e); }
@@ -513,7 +571,7 @@ async function match(uid) {
     };
     box.replaceChildren(...l.map(p => {
       const b = el('button', 'person plain'), info = el('span', 'grow');
-      info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', p.city || 'Chạm để chào bạn mới'));
+      info.append(el('b', '', p.name + (p.age ? `  ${{ Nam: '♂', 'Nữ': '♀' }[p.gender] || ''}${p.age}` : '')), el('div', 'last', moodText(p) || p.city || 'Chạm để chào bạn mới'));
       b.append(avatar(p), info);
       b.onclick = () => userPage(uid, p.id);
       return b;
@@ -538,34 +596,51 @@ async function people(uid) {
 }
 function me(uid) { userPage(uid, uid); }
 async function editProfile(uid) {
-  show(`<h2>Tôi</h2><p id="nm"></p><p>Quy tắc: tôn trọng nhau, không gửi thông tin riêng tư, chỉ dành cho người từ 18 tuổi.</p><input id="bio" maxlength="100" placeholder="Giới thiệu về bạn"><input id="tg" maxlength="100" placeholder="Sở thích, cách nhau bằng dấu phẩy"><select id="gd" aria-label="Giới tính"><option value="">Không nói giới tính</option><option>Nam</option><option>Nữ</option><option>Khác</option></select><input id="ct" maxlength="30" placeholder="Tỉnh/thành (không bắt buộc)"><button id="save">Lưu hồ sơ (hiện cả tuổi)</button><p>Màu avatar</p><div class="row" id="colors"></div><button id="out" class="soft">Đăng xuất</button>`);
+  const box = page('Chỉnh sửa hồ sơ', () => me(uid));
+  box.classList.add('form');
+  box.textContent = 'Đang tải…';
   nav(uid, 'Tôi');
-  const pic = picker(async data => { await savePhoto(uid, data); alert('Đã gửi ảnh, đang chờ duyệt.'); });
-  pic.wrap.style.alignSelf = 'center';
-  $('#nm').before(pic.wrap, el('p', 'note', PHOTO_RULE));
-  photoOf(uid).then(url => { if (url) { pic.face.textContent = ''; pic.face.style.backgroundImage = `url("${url}")`; } });
-  const label = $('#nm');
-  $('#save').onclick = async () => {
-    const gender = $('#gd').value, city = $('#ct').value.trim();
-    try {
-      const dob = (await db.doc('private/' + uid).get()).data().dob.toDate();
-      const age = Math.floor((Date.now() - dob) / (365.25 * 864e5));
-      await db.doc('users/' + uid).update({ gender, city, age, bio: $('#bio').value.trim(), tags: $('#tg').value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 8) });
-      alert('Đã lưu.');
-    } catch (e) { fail(e); }
-  };
-  db.doc('users/' + uid).get().then(d => {
-    const g = $('#gd'), c = $('#ct');
-    if (g) { g.value = d.data().gender || ''; c.value = d.data().city || ''; $('#bio').value = d.data().bio || ''; $('#tg').value = (d.data().tags || []).join(', '); }
-  }).catch(fail);
-  COLORS.forEach(c => {
-    const b = el('button', 'av');
-    b.style.background = c; b.setAttribute('aria-label', 'Chọn màu ' + c);
-    b.onclick = () => db.doc('users/' + uid).update({ color: c }).then(() => alert('Đã đổi màu.')).catch(fail);
-    $('#colors').append(b);
-  });
-  $('#out').onclick = () => auth.signOut();
-  try { label.textContent = 'Biệt danh: ' + (await db.doc('users/' + uid).get()).data().name; } catch (e) { fail(e); }
+  try {
+    const d = (await db.doc('users/' + uid).get()).data(), current = await photoOf(uid);
+    if (!box.isConnected) return;
+    const pic = picker(async data => { await savePhoto(uid, data); alert('Đã gửi ảnh, đang chờ duyệt.'); });
+    pic.wrap.style.alignSelf = 'center';
+    if (current) { pic.face.textContent = ''; pic.face.style.backgroundImage = `url("${current}")`; }
+    const field = (label, e) => { const l = el('label', '', label); l.append(e); return l; };
+    const input = (value, max, hint) => { const e = el('input', ''); e.value = value || ''; e.maxLength = max; e.placeholder = hint; return e; };
+    const name = input(d.name, 16, 'Biệt danh'), bio = input(d.bio, 100, 'Giới thiệu về bạn');
+    const tags = input((d.tags || []).join(', '), 100, 'Âm nhạc, phim…'), city = input(d.city, 30, 'Không bắt buộc');
+    const gender = el('select', '');
+    [['', 'Không nói'], ['Nam', 'Nam'], ['Nữ', 'Nữ'], ['Khác', 'Khác']].forEach(([v, t]) => { const o = el('option', '', t); o.value = v; gender.append(o); });
+    gender.value = d.gender || '';
+    let mood = d.mood || '';
+    const colors = el('div', 'row');
+    COLORS.forEach(c => {
+      const b = el('button', 'av');
+      b.style.background = c; b.setAttribute('aria-label', 'Chọn màu ' + c);
+      b.onclick = () => db.doc('users/' + uid).update({ color: c }).then(() => alert('Đã đổi màu.')).catch(fail);
+      colors.append(b);
+    });
+    const save = button('Lưu thay đổi', async () => {
+      const newName = name.value.trim();
+      if (!newName) return alert('Biệt danh không được để trống.');
+      save.disabled = true;
+      try {
+        const dob = (await db.doc('private/' + uid).get()).data().dob.toDate();
+        const data = { gender: gender.value, city: city.value.trim(), age: Math.floor((Date.now() - dob) / (365.25 * 864e5)), bio: bio.value.trim(),
+          tags: tags.value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 8) };
+        // Chỉ gửi tên và cảm xúc khi có thay đổi
+        if (newName !== d.name) data.name = newName;
+        if (mood !== (d.mood || '')) data.mood = mood;
+        await db.doc('users/' + uid).update(data);
+        alert('Đã lưu.');
+        me(uid);
+      } catch (e) { save.disabled = false; fail(e); }
+    }, '');
+    box.replaceChildren(pic.wrap, el('p', 'note', PHOTO_RULE), field('Biệt danh', name), el('b', '', 'Cảm xúc'), moodGrid(mood, id => mood = id),
+      field('Giới thiệu', bio), field('Sở thích (cách nhau bằng dấu phẩy)', tags), field('Giới tính', gender), field('Tỉnh/thành', city),
+      save, el('p', '', 'Màu nền avatar'), colors);
+  } catch (e) { fail(e); }
 }
 function chat(uid, other, name) {
   show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="like" class="soft">Thích</button><button id="bad" class="soft">Chặn</button></div>
