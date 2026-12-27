@@ -623,10 +623,10 @@ async function matching(uid) {
   };
   stop = close;
   $('#back').onclick = $('#end').onclick = () => match(uid);
-  const found = (other, name) => {
+  const found = (other, name, room) => {
     ref = null; off?.(); clearInterval(timer); clearInterval(clock);
-    who.textContent = 'Đã ghép với ' + name + '!';
-    setTimeout(() => { if (!dead) openMatched(uid, other, name); }, 1200);
+    who.textContent = 'Đã tìm được một người lạ!';
+    setTimeout(() => { if (!dead) anonChat(uid, other, name, room); }, 1200);
   };
   const started = Date.now();
   try {
@@ -644,14 +644,16 @@ async function matching(uid) {
       return out;
     };
     const join = async d => {
+      const room = db.collection('anon').doc();
       try {
         await db.runTransaction(async t => {
           const x = await t.get(d.ref);
           if (!x.exists || x.data().partner !== '') throw new Error('busy');
-          t.update(d.ref, { partner: uid, partnerName: self.name });
+          t.set(room, { users: [uid, d.id], at: now() });
+          t.update(d.ref, { partner: uid, partnerName: self.name, room: room.id });
         });
       } catch (e) { return false; }
-      if (!dead) found(d.id, d.data().name);
+      if (!dead) found(d.id, d.data().name, room.id);
       return true;
     };
     for (const d of await waiting()) if (dead || await join(d)) return;
@@ -665,7 +667,7 @@ async function matching(uid) {
       if (!x || !x.partner || done) return;
       done = true;
       mine.delete().catch(() => {});
-      found(x.partner, x.partnerName);
+      found(x.partner, x.partnerName, x.room);
     }, fail);
     const giveUp = () => {
       close(); dead = false; stop = () => { dead = true; };
@@ -697,6 +699,59 @@ async function matching(uid) {
       busy = false;
     }, 4000);
   } catch (e) { if (!dead) { who.textContent = 'Chưa ghép được. Kiểm tra Firestore rules cho queue.'; fail(e); } }
+}
+// Chat ẩn danh 3 phút: cả hai cùng thích thì mới hiện tên
+const ANON_SECONDS = 180;
+function anonChat(uid, other, name, id) {
+  lastMatch = other;
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow center">Người lạ</h2><b id="left"></b><button id="bad" class="soft">Chặn</button></div>
+  <p class="note">Ẩn danh. Cả hai cùng bấm Thích thì mới thấy tên nhau.</p>
+  <div class="list"></div><button id="like">💗 Thích</button>
+  <div class="row"><input id="tx" class="grow" maxlength="500" placeholder="Nhắn gì đó"><button id="send">Gửi</button></div>
+  <button id="next" class="soft">🎲 Ghép người khác</button>`);
+  const log = $('.list'), tx = $('#tx'), send = $('#send'), like = $('#like'), left = $('#left'), title = $('h2');
+  const room = db.doc('anon/' + id), messages = room.collection('messages'), likes = room.collection('likes');
+  const end = Date.now() + ANON_SECONDS * 1000;
+  let shown = false, last = '';
+  const tick = () => {
+    if (shown) return;
+    const s = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    if (!s) { tx.disabled = send.disabled = true; tx.placeholder = 'Hết giờ. Thích để kết bạn nhé'; clearInterval(clock); }
+  };
+  const clock = setInterval(tick, 500);
+  tick();
+  const offMsg = messages.orderBy('at').limitToLast(100).onSnapshot(sn => {
+    log.replaceChildren(...sn.docs.map(d => el('div', 'm' + (d.data().from === uid ? ' me' : ''), d.data().text)));
+    const theirs = sn.docs.filter(d => d.data().from === other);
+    last = theirs.length ? theirs[theirs.length - 1].data().text : '';
+    log.scrollTop = log.scrollHeight;
+  }, fail);
+  const offLike = likes.onSnapshot(sn => {
+    if (sn.docs.some(d => d.id === uid) && !shown) { like.textContent = 'Đã thích, chờ đối phương'; like.disabled = true; }
+    if (sn.size < 2 || shown) return;
+    shown = true; clearInterval(clock); left.textContent = '';
+    title.textContent = name;
+    tx.disabled = send.disabled = true;
+    db.doc(`likes/${[uid, other].sort().join('_')}/by/${uid}`).set({ on: true }).catch(() => {});
+    like.textContent = '🎉 Đã là bạn bè. Trò chuyện tiếp';
+    like.disabled = false;
+    like.onclick = () => chat(uid, other, name);
+  }, fail);
+  stop = () => { clearInterval(clock); offMsg(); offLike(); };
+  like.onclick = () => likes.doc(uid).set({ on: true }).catch(fail);
+  send.onclick = () => {
+    const text = tx.value.trim(); if (!text || tx.disabled || repeated(messages.path, text)) return;
+    tx.value = '';
+    messages.add({ from: uid, text, at: now() }).catch(e => { lastSent.delete(messages.path); tx.value = text; fail(e); });
+  };
+  tx.onkeydown = e => { if (e.key === 'Enter') send.click(); };
+  $('#bad').onclick = async () => {
+    await report(uid, { from: other, text: last || 'Chat ẩn danh' });
+    if ((await db.doc(`users/${uid}/blocks/${other}`).get()).exists) match(uid);
+  };
+  $('#back').onclick = () => match(uid);
+  $('#next').onclick = () => matching(uid);
 }
 // Ghép phòng
 async function randomRoom(uid, skip = '') {
