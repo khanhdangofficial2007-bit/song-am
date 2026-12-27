@@ -13,7 +13,7 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: unzip song-am-app.zip
-      - run: cp config.js song-am/www/config.js
+      - run: cp config.js index.html app.js song-am/www/
       - run: npm install && npx cap add android && npx cap sync
         working-directory: song-am
       - run: chmod +x gradlew && ./gradlew assembleDebug
