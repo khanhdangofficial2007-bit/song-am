@@ -89,18 +89,52 @@ async function board(uid, ref, newest) {
 const composer = hint => `<div class="list"></div><div class="row"><input id="tx" class="grow" maxlength="500" placeholder="${hint}"><button id="send">Gửi</button></div>`;
 const ROOMS = [['chill', 'Trò chuyện vui', '🎉'], ['music', 'Âm nhạc', '🎵'], ['talk', 'Tâm sự tối nay', '🌙']];
 function openRoom(uid, id, title) {
-  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2>${title}</h2></div>${composer('Nói gì với cả phòng')}`);
+  show(`<div class="row"><button id="back" class="soft" aria-label="Quay lại">←</button><h2 class="grow"></h2><button id="flag" class="soft">Báo cáo</button></div>${composer('Nói gì với cả phòng')}`);
+  $('h2').textContent = title;
   $('#back').onclick = () => rooms(uid);
+  if (id === uid || ROOMS.some(r => r[0] === id)) $('#flag').remove();
+  else $('#flag').onclick = () => report(uid, { from: id, text: 'Phòng: ' + title });
   board(uid, db.collection(`rooms/${id}/messages`));
 }
-function rooms(uid) {
-  show(`<h2>Phòng chat</h2>`);
-  ROOMS.forEach(([id, title, icon]) => {
-    const b = el('button', 'room', icon + ' ' + title);
-    b.onclick = () => openRoom(uid, id, title);
-    app.append(b);
-  });
+const TAGS = ['Kết bạn', 'Cảm xúc', 'Âm nhạc', 'Giải trí'];
+async function rooms(uid, tab = 'Tất cả') {
+  show(`<div class="night"></div><h2>Phòng chat</h2><div class="banner"><b>Đón năm mới 2027</b><small>Vào phòng và gửi lời chúc</small></div>
+  <div class="row tabs"></div><div class="list">Đang tải…</div><div class="row dock"><button id="mine">🎙️ Của tôi</button><button id="rand">🎲 Ngẫu nhiên</button></div>`);
   nav(uid, 'Phòng');
+  ['Đang theo dõi', 'Tất cả', 'Mới'].forEach(t => $('.tabs').append(button(t, () => rooms(uid, t), 'tab grow' + (t === tab ? ' on' : ''))));
+  const box = $('.list');
+  try {
+    const [q, f, b] = await Promise.all([db.collection('rooms').limit(50).get(), db.collection(`users/${uid}/follows`).get(), db.collection(`users/${uid}/blocks`).get()]);
+    const follows = new Set(f.docs.map(d => d.id)), blocked = new Set(b.docs.map(d => d.id));
+    let list = q.docs.filter(d => !blocked.has(d.id)).map(d => ({ id: d.id, ...d.data() }));
+    list.sort((x, y) => (y.at?.toMillis() || 0) - (x.at?.toMillis() || 0));
+    const fixed = ROOMS.map(([id, name, icon]) => ({ id, name, icon, tag: 'Sóng Âm' }));
+    if (tab === 'Tất cả') list = [...fixed, ...list];
+    if (tab === 'Đang theo dõi') list = list.filter(r => follows.has(r.id));
+    box.replaceChildren(...list.map(r => {
+      const card = button('', () => openRoom(uid, r.id, r.name), 'person card'), text = el('span', 'grow');
+      text.append(el('b', '', r.name), el('div', 'pill', r.tag));
+      card.append(el('span', 'av', r.icon || '🎧'), text);
+      return card;
+    }));
+    if (!list.length) box.textContent = 'Chưa có phòng nào.';
+    $('#rand').onclick = () => {
+      const all = list.length ? list : fixed, r = all[Math.floor(Math.random() * all.length)];
+      openRoom(uid, r.id, r.name);
+    };
+    $('#mine').onclick = () => myRoom(uid);
+  } catch (e) { fail(e); }
+}
+async function myRoom(uid) {
+  try {
+    const ref = db.doc('rooms/' + uid), d = await ref.get();
+    if (d.exists) return openRoom(uid, uid, d.data().name);
+    const name = (prompt('Đặt tên phòng của bạn:') || '').trim().slice(0, 40);
+    if (!name) return;
+    const n = Number(prompt('Chủ đề: ' + TAGS.map((t, i) => `${i + 1}. ${t}`).join('  '), '1'));
+    await ref.set({ name, tag: TAGS[n - 1] || TAGS[0], at: now() });
+    openRoom(uid, uid, name);
+  } catch (e) { fail(e); }
 }
 const info = p => [p.age ? ({ Nam: '♂', 'Nữ': '♀' }[p.gender] || '') + p.age : '', p.city].filter(Boolean).join(' · ');
 const button = (text, fn, cls = 'soft chip') => { const b = el('button', cls, text); b.onclick = fn; return b; };
